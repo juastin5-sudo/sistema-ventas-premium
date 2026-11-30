@@ -616,6 +616,37 @@ def poner_reposo_cuenta(df, i_ref):
             n += 1
     return n
 
+def tabla_inventario_agrupada(df):
+    """Tabla HTML del inventario donde las pantallas de una misma cuenta (plataforma + correo) comparten celdas combinadas:
+    plataforma, correo, clave, fecha de pago, región, costo y estado (el estado solo se combina si es igual en toda la cuenta)."""
+    import html as _html
+    cols = ["Plataforma", "Correo", "Clave", "Perfil_Pantalla", "PIN", "Estado", "Fecha_Pago", "IP_Region", "Costo_Matriz"]
+    combinables = {"Plataforma", "Correo", "Clave", "Estado", "Fecha_Pago", "IP_Region", "Costo_Matriz"}
+    d = df.copy()
+    d["_k"] = d["Plataforma"].map(_n) + "||" + d["Correo"].map(_n)
+    filas = []
+    for _, g in d.groupby("_k", sort=False):
+        n = len(g)
+        igual = {c: g[c].astype(str).nunique() == 1 for c in combinables}
+        for pos, (_, r) in enumerate(g.iterrows()):
+            tds = []
+            for c in cols:
+                if c in combinables and igual[c]:
+                    if pos == 0:
+                        tds.append(f'<td class="m" rowspan="{n}">{_html.escape(str(r[c]))}</td>')
+                else:
+                    tds.append(f"<td>{_html.escape(str(r[c]))}</td>")
+            filas.append(f'<tr class="{"ini" if pos == 0 else ""}">' + "".join(tds) + "</tr>")
+    cab = "".join(f"<th>{c}</th>" for c in cols)
+    return ("""<style>
+.inv-wrap{max-height:640px;overflow:auto;border:1px solid rgba(128,128,128,.35);border-radius:8px}
+.inv-t{border-collapse:collapse;width:100%;font-size:.88rem}
+.inv-t th{position:sticky;top:0;background:#26232f;color:#fff;text-align:left;padding:8px 10px;z-index:1;white-space:nowrap}
+.inv-t td{padding:6px 10px;border-bottom:1px solid rgba(128,128,128,.25);white-space:nowrap}
+.inv-t td.m{vertical-align:middle;background:rgba(128,128,128,.10);border-right:1px solid rgba(128,128,128,.25)}
+.inv-t tr.ini td{border-top:2px solid rgba(128,128,128,.55)}
+</style><div class="inv-wrap"><table class="inv-t"><thead><tr>""" + cab + "</tr></thead><tbody>" + "".join(filas) + "</tbody></table></div>")
+
 def liberar_reposos_vencidos():
     """Pasa a 'Disponible' las cuentas cuyo reposo ya terminó. Devuelve cuántas liberó."""
     df = leer_tabla("inventario", COLUMNAS_INV)
@@ -2096,7 +2127,12 @@ elif menu == "🗃️ Base de Datos":
             else:
                 df_vista_i = df_i
             st.caption(f"Mostrando {len(df_vista_i)} de {len(df_i)} pantallas")
-            st.dataframe(df_vista_i, hide_index=True)
+            if df_vista_i.empty:
+                st.info("No hay pantallas que coincidan con la búsqueda.")
+            else:
+                st.markdown(tabla_inventario_agrupada(df_vista_i), unsafe_allow_html=True)
+            with st.expander("Ver como tabla normal (para ordenar o copiar)"):
+                st.dataframe(df_vista_i, hide_index=True)
             
             st.markdown("---")
             st.subheader("✏️ Editar Inventario")

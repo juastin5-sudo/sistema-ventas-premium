@@ -12,7 +12,7 @@ import unicodedata
 from datetime import date, datetime, timedelta
 from datetime import timezone as _tz
 
-# Hora de Venezuela (UTC-4, sin horario de verano). El servidor de Streamlit está en hora UTC, por eso se fija aquí.
+# Hora de Venezuela (UTC-4, sin horario de verano).
 ZONA_VE = _tz(timedelta(hours=-4))
 def ahora_ve():
     return datetime.now(ZONA_VE).replace(tzinfo=None)
@@ -78,9 +78,6 @@ st.markdown("""
             border-radius: 14px !important;
             padding: 0.7rem 1rem !important;
             transition: all 0.3s ease !important;
-        }
-        
-        div[data-testid="stMetric"] {
             border-left: 3px solid #8B5CF6 !important;
         }
         
@@ -195,7 +192,7 @@ st.markdown("""
 
         hr { border-color: rgba(255, 255, 255, 0.05) !important; margin: 1.1rem 0 !important; }
     
-        /* Contraste: texto claro y legible en celular y tablet (también con tema claro del equipo) */
+        /* Contraste: texto claro y legible en celular y tablet */
         html { color-scheme: dark; }
         [data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] *, .stCaption, small {
             color: #d3d6de !important; opacity: 1 !important;
@@ -240,7 +237,6 @@ verificar_acceso()
 # ==============================================================================
 COLUMNAS_INV = ["Plataforma", "Correo", "Clave", "Perfil_Pantalla", "PIN", "Estado", "Fecha_Pago", "IP_Region", "Costo_Matriz"]
 PLAT_CORREO_CLIENTE = ("SPOTIFY", "CANVA")
-
 COLUMNAS_CLI = ["Cliente", "Telefono", "Plataforma", "Correo", "Perfil_Pantalla", "Fecha_Inicio", "Fecha_Corte", "Metodo_Pago", "Monto", "Clave_Spotify", "Estado_Servicio", "Fecha_Congelamiento", "Meses_Contratados"]
 COLUMNAS_PRE = ["Plataforma", "Costo_Matriz", "Precio_Venta_Perfil"]
 COLUMNAS_PAG = ["Fecha", "Cliente", "Plataforma", "Correo", "Perfil_Pantalla", "Monto", "Metodo_Pago", "Meses", "Tipo"]
@@ -258,20 +254,11 @@ PLANTILLAS_DEFECTO = {
 
 def get_headers():
     key = st.secrets["SUPABASE_KEY"]
-    return {
-        "apikey": key,
-        "Authorization": f"Bearer {key}",
-        "Content-Type": "application/json",
-        "Prefer": "return=minimal"
-    }
+    return {"apikey": key, "Authorization": f"Bearer {key}", "Content-Type": "application/json", "Prefer": "return=minimal"}
 
 def get_headers_get():
     key = st.secrets["SUPABASE_KEY"]
-    return {
-        "apikey": key,
-        "Authorization": f"Bearer {key}",
-        "Content-Type": "application/json"
-    }
+    return {"apikey": key, "Authorization": f"Bearer {key}", "Content-Type": "application/json"}
 
 def to_float(val):
     try:
@@ -310,7 +297,6 @@ def guardar_tabla(tabla, df, columnas):
             st.error(f"Error al borrar en {tabla}: {r_del.status_code} - {r_del.text}")
             st.cache_data.clear()
             return
-
         if not df.empty:
             df_clean = df[columnas].fillna("").astype(str)
             records = df_clean.to_dict(orient="records")
@@ -379,6 +365,9 @@ def tasa_binance_cache():
         raise Exception("Sin tasa") 
     return t
 
+# --- LÓGICA DE TIEMPOS (Meses o Días) ---
+DURACIONES_OPCIONES = ["1 Mes", "2 Meses", "3 Meses", "4 Meses", "5 Meses", "6 Meses", "1 Año", "7 Días", "15 Días", "21 Días"]
+
 def sumar_meses(fecha_obj, meses):
     mes = fecha_obj.month - 1 + int(meses)
     anio = fecha_obj.year + mes // 12
@@ -386,9 +375,23 @@ def sumar_meses(fecha_obj, meses):
     dia = min(fecha_obj.day, calendar.monthrange(anio, mes)[1])
     return date(anio, mes, dia)
 
+def obtener_multiplicador_y_fecha(duracion_str, f_base=None):
+    """Devuelve (multiplicador_float, fecha_corte). El multiplicador se usa para multiplicar el precio y guardar en Meses_Contratados."""
+    if f_base is None: f_base = hoy_ve()
+    if isinstance(duracion_str, (int, float)): # Fallback por si acaso
+        return float(duracion_str), sumar_meses(f_base, int(duracion_str) if duracion_str >= 1 else 1)
+        
+    duracion_str = str(duracion_str)
+    if "Mes" in duracion_str or "Año" in duracion_str:
+        m_num = 12 if "Año" in duracion_str else int(duracion_str.split()[0])
+        return float(m_num), sumar_meses(f_base, m_num)
+    elif "Días" in duracion_str:
+        d_num = int(duracion_str.split()[0])
+        return round(d_num / 30.0, 4), f_base + timedelta(days=d_num)
+    return 1.0, sumar_meses(f_base, 1)
+
 def registrar_pagos(lista):
-    if not lista:
-        return True
+    if not lista: return True
     ok = agregar_filas("pagos", pd.DataFrame(lista), COLUMNAS_PAG)
     if not ok:
         st.session_state.error_pagos = "⚠️ La venta se guardó, pero NO se pudo anotar en el historial de pagos. Revisa que la tabla 'pagos' exista en Supabase."
@@ -937,6 +940,22 @@ if menu == "📌 Panel Diario":
     
     df_clientes_raw = leer_tabla("clientes", COLUMNAS_CLI)
 
+    # --- CUENTAS EN REPOSO ---
+    if not df_inv_res.empty:
+        reposo_df = df_inv_res[df_inv_res["Estado"] == "En Reposo"]
+        if not reposo_df.empty:
+            st.warning(f"🛌 Tienes {len(reposo_df)} pantalla(s) en reposo por geobloqueo (Ej. Egipto).")
+            with st.expander("Ver pantallas en reposo y liberarlas"):
+                for idx_rep, r_rep in reposo_df.iterrows():
+                    cr1, cr2, cr3, cr4 = st.columns([3, 2, 2, 2])
+                    cr1.markdown(f"**{r_rep['Plataforma']}** | {r_rep['Perfil_Pantalla']}")
+                    cr2.code(r_rep['Correo'], language="markdown")
+                    cr3.write(f"Registrada: {r_rep.get('Fecha_Pago', 'N/A')}")
+                    if cr4.button("✅ Ya reposó (Liberar)", key=f"lib_rep_{idx_rep}", type="primary"):
+                        df_inv_res.at[idx_rep, "Estado"] = "Disponible"
+                        guardar_tabla("inventario", df_inv_res, COLUMNAS_INV)
+                        st.rerun()
+
     act_res = df_clientes_raw[df_clientes_raw["Estado_Servicio"] == "Activo"].copy()
     if act_res.empty:
         act_res["Dias"] = 0
@@ -1026,7 +1045,7 @@ if menu == "📌 Panel Diario":
                 if row['Plataforma'] == "SPOTIFY" and row['Clave_Spotify'] != "":
                     cp2.code(row['Clave_Spotify'], language="markdown")
                 if cp3.button("✅ Activar", key=f"activar_{str(idx)}", type="primary", use_container_width=True):
-                    meses = int(to_float(row.get('Meses_Contratados', 1)))
+                    meses = float(to_float(row.get('Meses_Contratados', 1)))
                     df_clientes_raw.at[idx, "Fecha_Inicio"] = str(hoy_ve())
                     df_clientes_raw.at[idx, "Fecha_Corte"] = str(sumar_meses(hoy_ve(), meses if meses > 0 else 1))
                     df_clientes_raw.at[idx, "Estado_Servicio"] = "Activo"
@@ -1156,13 +1175,12 @@ if menu == "📌 Panel Diario":
                                             
                                             st.caption(f"📧 {row['Correo']}  ·  🔑 {clave_acc}" + (f"  ·  PIN {pin_acc}" if str(pin_acc).strip() else ""))
                                             
-                                            # AVISO DE MATRIZ PARA SPOTIFY/CANVA
                                             if row["Plataforma"] in PLAT_CORREO_CLIENTE and i_acc is not None:
                                                 correo_matriz = df_inv_res.loc[i_acc, "Correo"]
                                                 st.info(f"👑 **Cuenta Matriz ({row['Plataforma']}):** Entra a ` {correo_matriz} ` con clave ` {clave_acc} ` para gestionar los cupos o sacar al cliente.")
 
                                     t_bs = total_usd_combo * st.session_state.tasa_cambio
-                                    st.markdown(f"**Total base: ${total_usd_combo:.2f} USD**")
+                                    st.markdown(f"**Total base: ${total_usd_combo:.2f} USD | {t_bs:,.2f} Bs**")
 
                                     msg_cobro = cargar_plantilla("cobro").replace("[cliente]", cli).replace("[servicios]", txt_serv.strip()).replace("[monto_usd]", f"{total_usd_combo:.2f}").replace("[monto_bs]", f"{t_bs:,.2f}").strip()
                                     url_wa = enlace_whatsapp(telefono_cli, msg_cobro)
@@ -1175,32 +1193,33 @@ if menu == "📌 Panel Diario":
 
                                     c_r1, c_r2, c_r3 = st.columns([1, 2, 2])
                                     
-                                    # LÓGICA DE MESES ATRASADOS
-                                    dias_vencido = abs(dias_minimos) if dias_minimos < 0 else 0
-                                    meses_default = int((dias_vencido // 30) + 1)
-                                    
-                                    meses_ren = c_r1.number_input("Meses", min_value=1, max_value=12, value=meses_default, key=f"mren_{cli}", help="Si lleva muchos días atrasado, se suman los meses automáticamente para que quede solvente.")
+                                    # LÓGICA DE TIEMPO CON PRECIOS EXACTOS
+                                    duracion_ren = c_r1.selectbox("Tiempo", DURACIONES_OPCIONES, key=f"dren_{cli}", help="Selecciona los días o meses a cobrar.")
+                                    mult_t, _ = obtener_multiplicador_y_fecha(duracion_ren, hoy_pd.date())
                                     
                                     sugerido = 0.0
                                     df_pre_cob = leer_tabla("precios", COLUMNAS_PRE)
                                     for i_s in checklines_seleccionados:
                                         f_s = df_clientes_raw.loc[i_s]
-                                        m_prev_s = max(int(to_float(f_s["Meses_Contratados"])), 1)
+                                        m_prev_s = max(float(to_float(f_s["Meses_Contratados"])), 0.01)
                                         i_inv_s = buscar_fila_inv(df_inv_res, f_s)
                                         es_ext_s = i_inv_s is not None and str(df_inv_res.loc[i_inv_s, "IP_Region"]).startswith("EXTRA de ")
                                         prod_s = f"{f_s['Plataforma']} EXTRA" if es_ext_s else f_s["Plataforma"]
-                                        p_paq_s = precio_paquete(df_pre_cob, prod_s, meses_ren)
+                                        p_paq_s = None
+                                        if "Mes" in duracion_ren or "Año" in duracion_ren:
+                                            p_paq_s = precio_paquete(df_pre_cob, prod_s, int(mult_t))
                                         p_base_s = precio_producto(df_pre_cob, prod_s)
+                                        
                                         if p_paq_s is not None:
                                             sugerido += p_paq_s
-                                        elif m_prev_s > 1 and p_base_s:
-                                            sugerido += p_base_s * meses_ren
+                                        elif p_base_s:
+                                            sugerido += p_base_s * mult_t
                                         else:
-                                            sugerido += to_float(f_s["Monto"]) / m_prev_s * meses_ren
+                                            sugerido += (to_float(f_s["Monto"]) / m_prev_s) * mult_t
+                                            
                                     sugerido = round(sugerido, 2)
-                                    
                                     opc = c_r2.selectbox("Acción:", ["---", "✅ Sí Renovó (Extender)", "❌ No Renovó (Cortar)"], key=f"acc_{cli}")
-                                    monto_recibido = c_r3.number_input("Monto recibido ($)", min_value=0.0, step=0.5, value=float(sugerido), key=f"mrec_{cli}_{meses_ren}_{sugerido}")
+                                    monto_recibido = c_r3.number_input("Monto recibido ($)", min_value=0.0, step=0.5, value=float(sugerido), key=f"mrec_{cli}")
 
                                     if st.button("⚡ Procesar", type="primary", key=f"proc_{cli}"):
                                         if opc == "---":
@@ -1213,21 +1232,30 @@ if menu == "📌 Panel Diario":
                                             if "Sí Renovó" in opc:
                                                 pagos_ren = []
                                                 for idx_row in checklines_seleccionados:
-                                                    f_vieja = datetime.strptime(df_full_cli.loc[idx_row, "Fecha_Corte"], "%Y-%m-%d").date()
-                                                    meses_prev = max(int(to_float(df_full_cli.loc[idx_row, "Meses_Contratados"])), 1)
-                                                    monto_prev = to_float(df_full_cli.loc[idx_row, "Monto"])
+                                                    try:
+                                                        f_vieja = datetime.strptime(df_full_cli.loc[idx_row, "Fecha_Corte"], "%Y-%m-%d").date()
+                                                    except:
+                                                        f_vieja = hoy_ve()
+                                                        
+                                                    _, n_fc = obtener_multiplicador_y_fecha(duracion_ren, f_vieja)
+                                                    
+                                                    m_prev = to_float(df_full_cli.loc[idx_row, "Monto"])
+                                                    m_prev_s = max(float(to_float(df_full_cli.loc[idx_row, "Meses_Contratados"])), 0.01)
+                                                    
                                                     if monto_recibido > 0:
                                                         monto_ren = monto_recibido / len(checklines_seleccionados)
                                                     else:
-                                                        monto_ren = monto_prev / meses_prev * meses_ren
-                                                    df_full_cli.at[idx_row, "Meses_Contratados"] = str(meses_ren)
-                                                    df_full_cli.at[idx_row, "Fecha_Corte"] = str(sumar_meses(f_vieja, meses_ren))
+                                                        monto_ren = (m_prev / m_prev_s) * mult_t
+                                                        
+                                                    df_full_cli.at[idx_row, "Meses_Contratados"] = str(mult_t)
+                                                    df_full_cli.at[idx_row, "Fecha_Corte"] = str(n_fc)
                                                     df_full_cli.at[idx_row, "Monto"] = str(round(monto_ren, 2))
+                                                    
                                                     pagos_ren.append({
                                                         "Fecha": str(hoy_ve()), "Cliente": df_full_cli.loc[idx_row, "Cliente"],
                                                         "Plataforma": df_full_cli.loc[idx_row, "Plataforma"], "Correo": df_full_cli.loc[idx_row, "Correo"],
                                                         "Perfil_Pantalla": df_full_cli.loc[idx_row, "Perfil_Pantalla"], "Monto": str(round(monto_ren, 2)),
-                                                        "Metodo_Pago": df_full_cli.loc[idx_row, "Metodo_Pago"], "Meses": str(meses_ren), "Tipo": "Renovación"
+                                                        "Metodo_Pago": df_full_cli.loc[idx_row, "Metodo_Pago"], "Meses": str(mult_t), "Tipo": "Renovación"
                                                     })
                                                 guardar_tabla("clientes", df_full_cli, COLUMNAS_CLI)
                                                 registrar_pagos(pagos_ren)
@@ -1261,6 +1289,7 @@ if menu == "📌 Panel Diario":
                                                 st.rerun()
         _bloque_cobros()
 
+    # ---------------------------------------------------------------- PAGOS DE MATRICES
     with col_pagos:
         @fragmento
         def _bloque_matrices():
@@ -1283,11 +1312,8 @@ if menu == "📌 Panel Diario":
                             reg_m = regs_cta[0] if regs_cta else ""
                             st.markdown(f"**{row['Plataforma']}** · " + (f"🌎 **{reg_m}**" if reg_m else "🌎 _sin región (anótala en Finanzas)_") + f" · {est}")
                             st.caption(f"{row['Correo']}  \n💸 ${c_mat:.2f}{txt_extra} · {c_mat * st.session_state.tasa_cambio:,.2f} Bs")
-                            
-                            # LÓGICA DE PAGO MATRIX EXACTO
                             base_pago = row["Fecha_Real"].date()
                             nueva_31 = sumar_meses(base_pago, 1)
-                            
                             if st.button(f"✅ Ya pagué → próximo pago {nueva_31.strftime('%d/%m/%Y')}", key=f"bp31_{str(idx)}", type="primary", use_container_width=True):
                                 actualizar_fecha_pago(row["Plataforma"], row["Correo"], nueva_31)
                                 st.rerun()
@@ -1320,6 +1346,8 @@ elif menu == "📦 Registrar Cuentas":
         plataforma = st.selectbox("Plataforma (Se añaden desde Finanzas)", lista_plataformas, key="reg_plat")
         
         es_extra = st.checkbox("➕ Es un perfil extra (se paga junto a otra cuenta matriz)", key="reg_extra")
+        en_reposo = st.checkbox("🛌 Mandar a reposo temporal por geobloqueo (Ej. Netflix Egipto)", key="reg_reposo", help="Si lo marcas, la cuenta no saldrá a la venta de inmediato. Quedará en la bandeja de 'En Reposo' del Panel Diario hasta que decidas liberarla.")
+        
         if es_extra:
             df_inv_reg = leer_tabla("inventario", COLUMNAS_INV)
             mats_reg = df_inv_reg[(df_inv_reg["Plataforma"] == plataforma) & (~df_inv_reg["IP_Region"].str.startswith("EXTRA"))].drop_duplicates(subset=["Correo"])
@@ -1336,10 +1364,9 @@ elif menu == "📦 Registrar Cuentas":
         correo = st.text_input("Correo del perfil extra" if es_extra else "Correo de la cuenta principal", key="reg_correo")
         clave = st.text_input("Clave de la cuenta", key="reg_clave")
         if es_extra:
-            costo_matriz_input = st.number_input("Costo del extra ($)", min_value=0.0, step=0.5, value=float(costo_catalogo(df_precios_act, f"{plataforma} EXTRA")), key=f"reg_costo_extra_{plataforma}", help="Lo que cuesta este extra en la factura de la matriz. Viene de Finanzas (producto EXTRA), y lo puedes cambiar.")
-            st.caption("💡 Este costo se suma al pago de la cuenta matriz en el Panel Diario.")
+            costo_matriz_input = st.number_input("Costo del extra ($)", min_value=0.0, step=0.5, value=float(costo_catalogo(df_precios_act, f"{plataforma} EXTRA")), key=f"reg_costo_extra_{plataforma}")
         else:
-            costo_matriz_input = st.number_input("Costo de esta cuenta ($)", min_value=0.0, step=0.5, value=float(costo_catalogo(df_precios_act, plataforma)), key=f"reg_costo_{plataforma}", help="Viene del costo que pusiste en Finanzas para esta plataforma. Cámbialo si esta cuenta costó distinto (0 si es autopagable).")
+            costo_matriz_input = st.number_input("Costo de esta cuenta ($)", min_value=0.0, step=0.5, value=float(costo_catalogo(df_precios_act, plataforma)), key=f"reg_costo_{plataforma}")
     with col2:
         if es_extra:
             st.info("➕ **Perfil extra:** se registra 1 perfil, con la fecha de pago de su matriz y su propio costo.")
@@ -1356,7 +1383,7 @@ elif menu == "📦 Registrar Cuentas":
                 cantidad_perfiles = st.number_input("Cupos del equipo (invitaciones)", min_value=1, max_value=100, value=10, key="reg_cant_canva")
             else:
                 cantidad_perfiles = st.number_input("Perfiles a vender", min_value=1, max_value=15, value=5, key="reg_cant")
-            fecha_pago_cuenta = st.date_input("Día de próximo pago al proveedor (por defecto, 31 días)", value=hoy_ve() + timedelta(days=DIAS_CICLO_MATRIZ), key="reg_fecha")
+            fecha_pago_cuenta = st.date_input("Día de próximo pago al proveedor", value=hoy_ve() + timedelta(days=DIAS_CICLO_MATRIZ), key="reg_fecha")
             ip_region = st.text_input("IP / Región (Ej: USA, Autopagable)", key="reg_ip")
         
     st.markdown("---")
@@ -1392,7 +1419,8 @@ elif menu == "📦 Registrar Cuentas":
                 n_perf.append({
                     "Plataforma": plataforma, "Correo": correo, "Clave": clave, 
                     "Perfil_Pantalla": item["nombre"], "PIN": str(item["pin"]), 
-                    "Estado": "Disponible", "Fecha_Pago": str(fecha_pago_cuenta), "IP_Region": ip_region,
+                    "Estado": "En Reposo" if en_reposo else "Disponible", 
+                    "Fecha_Pago": str(fecha_pago_cuenta), "IP_Region": ip_region,
                     "Costo_Matriz": str(costo_matriz_input)
                 })
             df_exist_reg = leer_tabla("inventario", COLUMNAS_INV)
@@ -1480,7 +1508,6 @@ elif menu == "🛒 Vender Perfiles":
                     else:
                         cl_cli_in = ""
                         
-                    # REGLA DE 12 MESES SPOTIFY
                     if plat_v == "SPOTIFY" and c_cli_in.strip():
                         try:
                             df_his = leer_tabla("historial_spotify", COLUMNAS_HIS)
@@ -1492,7 +1519,7 @@ elif menu == "🛒 Vender Perfiles":
                                     if matriz_previa != matriz_actual:
                                         st.warning(f"⚠️ **¡Regla de 12 meses de Spotify!** Este cliente pertenecía a la familia `{matriz_previa}`. Si lo metes en la matriz actual (`{matriz_actual}`), Spotify lo bloqueará. Véndele un cupo en su familia original.")
                         except:
-                            pass # Falla silenciosa si la tabla no existe
+                            pass
                             
                     n_fin = c_cli_in if c_cli_in.strip() else str(d_p["Perfil_Pantalla"])
                     pin_asig = "N/A"
@@ -1502,7 +1529,8 @@ elif menu == "🛒 Vender Perfiles":
                     c_cli_in = ""
                     cl_cli_in = ""
                 
-                m_in = st.number_input("Meses a contratar (Máx 12)", min_value=1, max_value=12, value=1, key=f"vta_meses_{str(i_sel)}")
+                duracion_vta = st.selectbox("Tiempo a contratar", DURACIONES_OPCIONES, key=f"vta_meses_{str(i_sel)}")
+                mult_t, _ = obtener_multiplicador_y_fecha(duracion_vta)
                 
                 es_extra_venta = str(d_p.get("IP_Region", "")).startswith("EXTRA de ")
                 producto_precio = f"{plat_v} EXTRA" if es_extra_venta else plat_v
@@ -1513,11 +1541,12 @@ elif menu == "🛒 Vender Perfiles":
                 
                 p_mes = st.number_input("💰 Precio por Mes ($ - Editable)", min_value=0.0, value=float(p_base), step=0.5, key=f"vta_pmes_{str(i_sel)}")
                 
-                sug_total = p_mes * m_in
-                p_paq = precio_paquete(df_pre, producto_precio, m_in)
-                if p_paq is not None and abs(p_mes - p_base) < 0.001:
-                    sug_total = p_paq
-                    st.caption(f"📦 Paquete de {m_in} mes(es): precio fijo ${p_paq:.2f}")
+                sug_total = p_mes * mult_t
+                if "Mes" in duracion_vta or "Año" in duracion_vta:
+                    p_paq = precio_paquete(df_pre, producto_precio, mult_t)
+                    if p_paq is not None and abs(p_mes - p_base) < 0.001:
+                        sug_total = p_paq
+                        st.caption(f"📦 Paquete de {int(mult_t)} mes(es): precio fijo ${p_paq:.2f}")
                 st.markdown(f"**Total Sugerido: ${sug_total:.2f}**")
                 
                 usar_desc = st.checkbox("💸 Aplicar Precio Personalizado / Descuento al total", key=f"vta_chk_desc_{str(i_sel)}")
@@ -1529,7 +1558,8 @@ elif menu == "🛒 Vender Perfiles":
             item_nuevo = {
                 "index_original": i_sel, "Plataforma": plat_v, "Correo_Matriz": str(d_p["Correo"]), 
                 "Clave_Matriz": str(d_p["Clave"]), "Perfil_Pantalla": n_fin, "PIN": pin_asig, 
-                "Meses": m_in, "Precio_Calculado": p_final, "Correo_Cliente": c_cli_in, "Clave_Cliente": cl_cli_in
+                "Meses": mult_t, "Duracion_Str": duracion_vta, "Precio_Calculado": p_final, 
+                "Correo_Cliente": c_cli_in, "Clave_Cliente": cl_cli_in
             }
             cb_a, cb_b = st.columns(2)
             if cb_a.button("➕ Añadir al Combo", type="secondary", key=f"btn_add_{str(i_sel)}"):
@@ -1545,7 +1575,7 @@ elif menu == "🛒 Vender Perfiles":
             if st.session_state.pop("aviso_venta", False):
                 st.success("✅ Perfil listo. Baja y completa los datos del cliente en el formulario para confirmar la venta.")
             st.subheader("🛒 Carrito Actual")
-            st.table(pd.DataFrame(st.session_state.carrito)[["Plataforma", "Perfil_Pantalla", "Meses", "Precio_Calculado"]])
+            st.table(pd.DataFrame(st.session_state.carrito)[["Plataforma", "Perfil_Pantalla", "Duracion_Str", "Precio_Calculado"]])
             if st.button("❌ Vaciar Carrito", type="secondary", key="btn_vaciar_cart"):
                 st.session_state.carrito = []
                 st.rerun()
@@ -1570,7 +1600,7 @@ elif menu == "🛒 Vender Perfiles":
                 
                 usar_fecha_manual = st.checkbox("📅 Cliente que ya tenía el servicio: poner la fecha de corte a mano", value=False, key=f"frm_usar_fecha_{cart_len}")
                 fecha_corte_manual = st.date_input("Fecha de corte (solo se usa si marcaste la casilla de arriba)", value=hoy_ve(), key=f"frm_fecha_corte_{cart_len}")
-                st.caption("Si marcas la casilla, la fecha de inicio se calcula hacia atrás según los meses contratados, y el pago queda anotado en esa fecha (no en el mes de hoy).")
+                st.caption("Si marcas la casilla, la fecha de inicio se calcula hacia atrás según el tiempo contratado, y el pago queda anotado en esa fecha (no en el mes de hoy).")
                 
                 cb1, cb2 = st.columns(2)
                 b_conf = cb1.form_submit_button("🚀 Confirmar Venta", type="primary")
@@ -1579,7 +1609,7 @@ elif menu == "🛒 Vender Perfiles":
                 if b_cot:
                     t_s = ""
                     for i in st.session_state.carrito:
-                        t_s += f"- {i['Plataforma']} ({i['Meses']} Meses)\n"
+                        t_s += f"- {i['Plataforma']} ({i['Duracion_Str']})\n"
                     st.session_state.m_cotiza = cargar_plantilla("cotizacion").replace("[servicios]", t_s.strip()).replace("[monto_usd]", f"{m_tot:.2f}").replace("[monto_bs]", f"{m_tot * st.session_state.tasa_cambio:,.2f}")
                     st.rerun()
                 
@@ -1598,10 +1628,10 @@ elif menu == "🛒 Vender Perfiles":
                         for i in st.session_state.carrito:
                             if usar_fecha_manual and act_ya:
                                 f_c = fecha_corte_manual
-                                f_ini = sumar_meses(fecha_corte_manual, -int(i["Meses"]))
+                                f_ini = f_c - timedelta(days=int(30 * i["Meses"]))
                                 tipo_pago = "Importado"
                             else:
-                                f_c = sumar_meses(f_base, i["Meses"])
+                                _, f_c = obtener_multiplicador_y_fecha(i["Duracion_Str"], f_base)
                                 f_ini = f_base
                                 tipo_pago = "Venta"
                             f_nuevas.append({
@@ -1981,7 +2011,7 @@ elif menu == "🗃️ Base de Datos":
                 with st.form("form_edit_inv"):
                     ci1, ci2, ci3, ci4 = st.columns(4)
                     
-                    opc_est_inv = ["Disponible", "Ocupado", "🔴 En Revisión"]
+                    opc_est_inv = ["Disponible", "Ocupado", "🔴 En Revisión", "En Reposo"]
                     idx_est_inv = opc_est_inv.index(datos_fila_i["Estado"]) if datos_fila_i["Estado"] in opc_est_inv else 0
                     ni_est = ci1.selectbox("Estado", opc_est_inv, index=idx_est_inv)
                     
@@ -2024,7 +2054,7 @@ elif menu == "🗃️ Base de Datos":
             if cta_del != "--- Seleccione ---":
                 plat_del, corr_del = cta_del.split(" | ", 1)
                 n_perf_del = len(df_i[(df_i["Plataforma"] == plat_del) & (df_i["Correo"] == corr_del)])
-                extras_del = df_i[(df_i["Plataforma"] == plat_del) & (df_i["IP_Region"] == f"EXTRA de {corr_del}")]
+                extras_del = df_i[(df_i["Plataforma"] == plat_del) & (df_i["IP_Region"] == f"EXTRA de {corr_del}")])
                 df_c_del = leer_tabla("clientes", COLUMNAS_CLI)
                 cli_del = df_c_del[(df_c_del["Plataforma"] == plat_del) & (df_c_del["Correo"] == corr_del)]
                 st.info(f"Esta cuenta tiene **{n_perf_del} perfiles**, **{len(extras_del)} perfil(es) extra** vinculados y **{cli_del['Cliente'].nunique()} cliente(s)** ({len(cli_del)} servicios).")
@@ -2674,3 +2704,37 @@ elif menu == "⚙️ Configuración":
             zip_file.writestr("plantillas.json", json.dumps(cargar_plantillas_todas(), ensure_ascii=False, indent=2))
         st.session_state.backup_zip = buffer.getvalue()
     if "backup_zip" in st.session_state: st.download_button("📦 Descargar ZIP", data=st.session_state.backup_zip, file_name=f"Backup_Streaming_{hoy_ve()}.zip", mime="application/zip", type="primary")
+
+    st.markdown("---")
+    st.subheader("🔗 Página de códigos (Netflix, Disney y Amazon)")
+    if not codigos_configurado():
+        st.info("Todavía no está conectada. Para conectarla: 1) agrega la línea `psycopg2-binary` en tu archivo requirements.txt, 2) en los Secrets de Streamlit agrega `NEON_URL = \"...\"` (la dirección de la base de datos de tu página de códigos), `CODIGOS_VENDEDOR = \"juastin\"` y, si quieres que salga en los mensajes, `CODIGOS_URL = \"https://...\"`.")
+    else:
+        df_cli_cfg = leer_tabla("clientes", COLUMNAS_CLI)
+        deseado_cfg = calcular_codigos(df_cli_cfg)
+        st.success(f"Conectada. Hay {len(deseado_cfg)} cliente(s) con Netflix, Disney o Amazon activos. Cada vez que vendes, editas, cortas o cambias a un cliente, la página de códigos se actualiza sola.")
+        if st.button("🔄 Sincronizar ahora", key="btn_sync_cod"):
+            ok_s, msg_s, _ = sincronizar_codigos(df_cli_cfg)
+            if ok_s:
+                st.session_state["codigos_firma"] = json.dumps(deseado_cfg, sort_keys=True)
+                st.success(msg_s)
+            else:
+                st.error(msg_s)
+        with st.expander("🧨 Borrar a todos los clientes de la página de códigos y crearlos de nuevo"):
+            st.warning("Esto borra TODOS los clientes que hay hoy en la página de códigos (también los que creaste a mano allá) y crea de nuevo a tus clientes activos de Netflix, Disney y Amazon con usuario y clave nuevos. Después tendrás que enviarles sus accesos nuevos.")
+            conf_reset = st.checkbox("Entiendo que los accesos actuales dejarán de funcionar", key="chk_reset_cod")
+            if st.button("🧨 Borrar y crear de nuevo", disabled=not conf_reset, key="btn_reset_cod"):
+                ok_r, msg_r, _ = sincronizar_codigos(df_cli_cfg, reiniciar=True)
+                if ok_r:
+                    st.session_state["codigos_firma"] = json.dumps(deseado_cfg, sort_keys=True)
+                    st.success(msg_r)
+                else:
+                    st.error(msg_r)
+        filas_cod = listar_codigos()
+        if filas_cod:
+            nombres_ref = {k: v["nombre"] for k, v in deseado_cfg.items()}
+            for _, rr in df_cli_cfg.iterrows():
+                nombres_ref.setdefault(clave_nombre(rr["Cliente"]), str(rr["Cliente"]))
+            tabla_cod = pd.DataFrame([{
+                "Cliente": nombres_ref.get(f[0], f[0]), "Usuario": f[1], "Clave": f[2],
+                "Correos permitidos": f[3] or "", "Estado":

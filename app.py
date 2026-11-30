@@ -1077,6 +1077,12 @@ if menu == "📌 Panel Diario":
         st.success(st.session_state.pop("aviso_corte"))
     if "aviso_reposo" in st.session_state:
         st.success(st.session_state.pop("aviso_reposo"))
+    cong_top = df_clientes_raw[df_clientes_raw["Estado_Servicio"] == "Congelado"]
+    if not cong_top.empty:
+        f_c_top = pd.to_datetime(cong_top["Fecha_Congelamiento"], errors="coerce")
+        n_28 = int((f_c_top + pd.Timedelta(days=DIAS_REPOSO) <= hoy_pd).sum())
+        txt_28 = f" De ellos, **{n_28}** ya cumplieron {DIAS_REPOSO} días esperando: toca reponerles el servicio." if n_28 else ""
+        st.warning(f"🧊 Tienes **{len(cong_top)}** servicio(s) en la Sala de Espera (Soportes → Hospital de Cuentas).{txt_28}")
     if not df_inv_res.empty:
         en_rep_top = df_inv_res[df_inv_res["Estado"].map(es_reposo)]
         if not en_rep_top.empty:
@@ -2542,7 +2548,7 @@ elif menu == "🛠️ Soportes":
 
     if opcion_soporte == "🏥 Hospital de Cuentas (Caídas)":
         st.subheader("🏥 Hospital de Cuentas (Sala de Espera y Reasignación)")
-        st.info("Si una cuenta matriz falla, mándala a reposo. Sus clientes quedarán en la Sala de Espera (Congelados) sin perder días. A medida que consigas stock nuevo en el inventario, asígnalos individualmente desde la tabla.")
+        st.info("Si una cuenta matriz se cae, pausa a sus clientes: quedan en la Sala de Espera sin perder días y la cuenta se elimina del inventario. Allí decides cliente por cliente: a quien no quiere esperar le asignas una pantalla nueva; a quien sí quiere esperar lo dejas en espera (la página te avisa cuando cumpla 28 días).")
         
         df_cli_m = leer_tabla("clientes", COLUMNAS_CLI)
         df_inv_m = leer_tabla("inventario", COLUMNAS_INV)
@@ -2561,6 +2567,8 @@ elif menu == "🛠️ Soportes":
                     
                     st.write(f"👥 **{len(afectados)} cliente(s)** activos en esta cuenta.")
                     
+                    dar_baja = st.checkbox("🗑️ Eliminar esta cuenta del inventario (no la voy a reactivar)", value=True, key="hosp_baja",
+                                           help="Si la desmarcas, la cuenta queda 'En Revisión' como antes. Si la reactivas algún día, la registras de nuevo.")
                     if st.button("🧊 Pausar a todos (Congelar)", type="primary", use_container_width=True):
                         msg_freeze = f"¡Hola! Tenemos una falla temporal con tu cuenta de {p_cai}. Ya lo estamos solucionando. Tus días de servicio están pausados para que no pierdas dinero 🙏"
                         enlaces_html = []
@@ -2569,7 +2577,11 @@ elif menu == "🛠️ Soportes":
                             
                         df_cli_m.loc[afectados.index, "Estado_Servicio"] = "Congelado"
                         df_cli_m.loc[afectados.index, "Fecha_Congelamiento"] = str(hoy_ve())
-                        df_inv_m.loc[(df_inv_m["Plataforma"]==p_cai) & (df_inv_m["Correo"]==c_cai), "Estado"] = "🔴 En Revisión"
+                        m_cuenta = (df_inv_m["Plataforma"] == p_cai) & (df_inv_m["Correo"] == c_cai)
+                        if dar_baja:
+                            df_inv_m = df_inv_m[~m_cuenta]
+                        else:
+                            df_inv_m.loc[m_cuenta, "Estado"] = "🔴 En Revisión"
                         
                         guardar_tabla("clientes", df_cli_m, COLUMNAS_CLI)
                         guardar_tabla("inventario", df_inv_m, COLUMNAS_INV)
@@ -2592,18 +2604,36 @@ elif menu == "🛠️ Soportes":
                 st.caption("Elige una pantalla nueva para cada cliente (puedes dejarlos en '---' si aún no tienes stock para todos). Al procesar, se les sumarán los días de compensación automáticamente.")
                 
                 disp = df_inv_m[df_inv_m["Estado"] == "Disponible"]
+                proponer = st.checkbox("✨ Proponer pantallas libres automáticamente (puedes cambiarlas o dejarlas en espera)", key="hosp_proponer")
+                usadas_prop = set()
                 
                 filas_ed = []
                 for idx, r in cong.iterrows():
                     opc_disp = disp[disp["Plataforma"] == r["Plataforma"]]
                     lista_opc = ["--- (Dejar esperando)"] + [f"{rd['Correo']} - {rd['Perfil_Pantalla']} (ID:{_id})" for _id, rd in opc_disp.iterrows()]
                     
+                    try:
+                        f_cong = datetime.strptime(str(r["Fecha_Congelamiento"]), "%Y-%m-%d").date()
+                    except ValueError:
+                        f_cong = hoy_ve()
+                    esp_hasta = f_cong + timedelta(days=DIAS_REPOSO)
+                    
+                    pre = "--- (Dejar esperando)"
+                    if proponer:
+                        for opt in lista_opc[1:]:
+                            if opt not in usadas_prop:
+                                pre = opt
+                                usadas_prop.add(opt)
+                                break
+                    
                     filas_ed.append({
                         "_id": idx,
                         "Cliente": r["Cliente"],
                         "Plataforma": r["Plataforma"],
+                        "Espera desde": f_cong.strftime("%d/%m"),
+                        "28 días": ("✅ cumplidos" if esp_hasta <= hoy_ve() else esp_hasta.strftime("%d/%m")),
                         "Días Extra (Regalo)": 1,
-                        "Nueva Pantalla": "--- (Dejar esperando)",
+                        "Nueva Pantalla": pre,
                         "_lista_opciones": lista_opc
                     })
                 
@@ -2612,7 +2642,7 @@ elif menu == "🛠️ Soportes":
                 editado = st.data_editor(
                     df_ed,
                     hide_index=True,
-                    disabled=["_id", "Cliente", "Plataforma", "_lista_opciones"],
+                    disabled=["_id", "Cliente", "Plataforma", "Espera desde", "28 días", "_lista_opciones"],
                     column_config={
                         "_id": None,
                         "_lista_opciones": None,

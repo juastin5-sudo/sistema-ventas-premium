@@ -1,6 +1,7 @@
 import streamlit as st
 import pandas as pd
 import os
+import re
 import random
 import calendar
 import requests
@@ -533,7 +534,7 @@ def pantallas_huerfanas(df_inv, df_cli):
         est = r["Estado"]
         if est == "Ocupado" and i not in usados:
             motivo = "Está Ocupada pero ningún cliente la tiene"
-        elif est not in ("Disponible", "Ocupado", "🔴 En Revisión"):
+        elif est not in ("Disponible", "Ocupado", "🔴 En Revisión") and not es_reposo(est):
             motivo = f"Estado raro: '{est}'"
         else:
             continue
@@ -572,6 +573,39 @@ def liberar_al_cortar(df_inv, i_inv, fila_cli):
         return "libre"
     df_inv.at[i_inv, "Estado"] = "🔴 En Revisión"
     return "revision"
+
+DIAS_REPOSO = 28   # días que reposa una cuenta con geobloqueo antes de volver a "Disponible"
+
+def es_reposo(estado):
+    return str(estado).startswith("En Reposo")
+
+def fin_reposo(estado):
+    """Fecha en que termina el reposo ('En Reposo hasta 2026-12-28'), o None si no tiene fecha."""
+    m = re.search(r"(\d{4}-\d{2}-\d{2})", str(estado))
+    if not m:
+        return None
+    try:
+        return datetime.strptime(m.group(1), "%Y-%m-%d").date()
+    except ValueError:
+        return None
+
+def estado_reposo(dias=DIAS_REPOSO):
+    return f"En Reposo hasta {hoy_ve() + timedelta(days=dias)}"
+
+def liberar_reposos_vencidos():
+    """Pasa a 'Disponible' las cuentas cuyo reposo ya terminó. Devuelve cuántas liberó."""
+    df = leer_tabla("inventario", COLUMNAS_INV)
+    if df.empty:
+        return 0
+    n = 0
+    for i, e in df["Estado"].items():
+        f = fin_reposo(e) if es_reposo(e) else None
+        if f and f <= hoy_ve():
+            df.at[i, "Estado"] = "Disponible"
+            n += 1
+    if n:
+        guardar_tabla("inventario", df, COLUMNAS_INV)
+    return n
 
 def meses_a_cobrar(fecha_corte, hoy):
     """Meses que debe pagar un servicio para quedar al día: los mínimos para que su nueva fecha de corte pase de hoy.
@@ -928,6 +962,15 @@ st.sidebar.markdown("""
     </div>
 """, unsafe_allow_html=True)
 
+if st.session_state.get("reposo_chequeo") != str(hoy_ve()):
+    try:
+        n_lib_rep = liberar_reposos_vencidos()
+        st.session_state["reposo_chequeo"] = str(hoy_ve())
+        if n_lib_rep:
+            st.session_state["aviso_reposo"] = f"🛌 Terminó el reposo de {n_lib_rep} pantalla(s): ya están Disponibles para vender."
+    except Exception:
+        pass
+
 menu = st.sidebar.radio(
     "Menú Principal", 
     ["📌 Panel Diario", "📦 Registrar Cuentas", "🛒 Vender Perfiles", "🗃️ Base de Datos", "💰 Finanzas", "🛠️ Soportes", "⚙️ Configuración"],
@@ -1008,6 +1051,14 @@ if menu == "📌 Panel Diario":
 
     if "aviso_corte" in st.session_state:
         st.success(st.session_state.pop("aviso_corte"))
+    if "aviso_reposo" in st.session_state:
+        st.success(st.session_state.pop("aviso_reposo"))
+    if not df_inv_res.empty:
+        en_rep_top = df_inv_res[df_inv_res["Estado"].map(es_reposo)]
+        if not en_rep_top.empty:
+            fines = sorted([f for f in (fin_reposo(e) for e in en_rep_top["Estado"]) if f])
+            prox = f" La próxima sale del reposo el {fines[0].strftime('%d/%m/%Y')}." if fines else ""
+            st.info(f"🛌 Tienes {len(en_rep_top)} pantalla(s) en reposo por geobloqueo (se pueden vender a clientes de países sin bloqueo).{prox}")
 
     en_rev_top = df_inv_res[df_inv_res["Estado"] == "🔴 En Revisión"] if not df_inv_res.empty else df_inv_res
     if not en_rev_top.empty:
@@ -1343,7 +1394,7 @@ elif menu == "📦 Registrar Cuentas":
         
         # CAMBIO: perfil extra y cuenta en reposo
         es_extra = st.checkbox("➕ Es un perfil extra (se paga junto a otra cuenta matriz)", key="reg_extra")
-        en_reposo = st.checkbox("🛌 Mandar a reposo temporal por geobloqueo (Ej. Netflix Egipto)", key="reg_reposo", help="Si lo marcas, la cuenta quedará como 'En Reposo'. Aún podrás venderla desde la pestaña de Ventas si tienes clientes en países sin bloqueo.")
+        en_reposo = st.checkbox("🛌 Mandar a reposo temporal por geobloqueo (Ej. Netflix Egipto)", key="reg_reposo", help="Si lo marcas, la cuenta queda 'En Reposo' durante 28 días y después pasa sola a 'Disponible'. Mientras tanto puedes venderla desde Ventas a clientes en países sin bloqueo.")
         
         if es_extra:
             df_inv_reg = leer_tabla("inventario", COLUMNAS_INV)
@@ -1417,7 +1468,7 @@ elif menu == "📦 Registrar Cuentas":
                 n_perf.append({
                     "Plataforma": plataforma, "Correo": correo, "Clave": clave, 
                     "Perfil_Pantalla": item["nombre"], "PIN": str(item["pin"]), 
-                    "Estado": "En Reposo" if en_reposo else "Disponible", 
+                    "Estado": estado_reposo() if en_reposo else "Disponible", 
                     "Fecha_Pago": str(fecha_pago_cuenta), "IP_Region": ip_region,
                     "Costo_Matriz": str(costo_matriz_input)
                 })
@@ -1468,7 +1519,7 @@ elif menu == "🛒 Vender Perfiles":
     lp = df_inv_actual["Plataforma"].dropna().astype(str).unique().tolist()
     
     # CAMBIO: Ahora incluimos las cuentas "En Reposo" para que puedas venderlas manualmente
-    df_disp_tot = df_inv_actual[df_inv_actual["Estado"].isin(["Disponible", "En Reposo"])]
+    df_disp_tot = df_inv_actual[(df_inv_actual["Estado"] == "Disponible") | df_inv_actual["Estado"].map(es_reposo)]
     
     cs1 = st.columns(min(5, len(lp)) if len(lp) > 0 else 1)
     for i, plat in enumerate(lp[:5]):
@@ -1496,15 +1547,22 @@ elif menu == "🛒 Vender Perfiles":
             
             # CAMBIO: Mostramos si está "En Reposo" en el menú desplegable para que sepas cuáles son
             def formato_perfil(r):
-                if r['Estado'] == 'En Reposo':
-                    return f"🛌 EN REPOSO - {r['Correo']} - {r['Perfil_Pantalla']}"
+                if es_reposo(r['Estado']):
+                    f_r = fin_reposo(r['Estado'])
+                    hasta_r = f" (hasta {f_r.strftime('%d/%m')})" if f_r else ""
+                    return f"🛌 EN REPOSO{hasta_r} - {r['Correo']} - {r['Perfil_Pantalla']}"
                 return f"{r['Correo']} - {r['Perfil_Pantalla']}"
                 
             l_perf = o_disp.apply(formato_perfil, axis=1).tolist() if not o_disp.empty else ["Agotado"]
             p_sel = st.selectbox("2. Perfil / Cupo:", l_perf, key="vta_perf")
             
             if p_sel and p_sel != "Agotado" and p_sel.startswith("🛌 EN REPOSO"):
-                st.info("💡 **Nota:** Esta cuenta está marcada como 'En Reposo'. Si completas la venta, pasará a estar 'Ocupada' normalmente.")
+                st.info("💡 **Nota:** Esta cuenta está en reposo por geobloqueo. Si completas la venta, pasará a estar 'Ocupada' normalmente. Se libera sola cuando termina el reposo.")
+                i_rep_q = o_disp.index[l_perf.index(p_sel)]
+                if st.button("✅ Quitar el reposo ahora (dejarla Disponible)", key=f"quitar_rep_{i_rep_q}"):
+                    df_inv_actual.at[i_rep_q, "Estado"] = "Disponible"
+                    guardar_tabla("inventario", df_inv_actual, COLUMNAS_INV)
+                    st.rerun()
         
         if p_sel and p_sel != "Agotado":
             i_sel = o_disp.index[l_perf.index(p_sel)]
@@ -2025,8 +2083,12 @@ elif menu == "🗃️ Base de Datos":
                     ci1, ci2, ci3, ci4 = st.columns(4)
                     
                     opc_est_inv = ["Disponible", "Ocupado", "🔴 En Revisión", "En Reposo"]
-                    idx_est_inv = opc_est_inv.index(datos_fila_i["Estado"]) if datos_fila_i["Estado"] in opc_est_inv else 0
+                    est_act_i = "En Reposo" if es_reposo(datos_fila_i["Estado"]) else datos_fila_i["Estado"]
+                    idx_est_inv = opc_est_inv.index(est_act_i) if est_act_i in opc_est_inv else 0
                     ni_est = ci1.selectbox("Estado", opc_est_inv, index=idx_est_inv)
+                    if es_reposo(datos_fila_i["Estado"]):
+                        f_fin_i = fin_reposo(datos_fila_i["Estado"])
+                        ci1.caption(f"🛌 Reposo hasta {f_fin_i.strftime('%d/%m/%Y')}. Elige 'Disponible' para quitarlo ya." if f_fin_i else "🛌 En reposo sin fecha. Elige 'Disponible' para quitarlo.")
                     
                     ni_pin = ci2.text_input("PIN", value=str(datos_fila_i["PIN"]))
                     
@@ -2042,7 +2104,10 @@ elif menu == "🗃️ Base de Datos":
                     col_btn1_i, col_btn2_i = st.columns(2)
                     
                     if col_btn1_i.form_submit_button("💾 Guardar Cambios", type="primary"):
-                        df_i.at[idx_real_i, "Estado"] = str(ni_est)
+                        if ni_est == "En Reposo":
+                            df_i.at[idx_real_i, "Estado"] = datos_fila_i["Estado"] if es_reposo(datos_fila_i["Estado"]) else estado_reposo()
+                        else:
+                            df_i.at[idx_real_i, "Estado"] = str(ni_est)
                         df_i.at[idx_real_i, "PIN"] = str(ni_pin)
                         df_i.at[idx_real_i, "Costo_Matriz"] = str(ni_costo)
                         df_i.at[idx_real_i, "Fecha_Pago"] = str(ni_f_pago)

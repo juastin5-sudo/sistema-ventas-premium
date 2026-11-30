@@ -592,6 +592,30 @@ def fin_reposo(estado):
 def estado_reposo(dias=DIAS_REPOSO):
     return f"En Reposo hasta {hoy_ve() + timedelta(days=dias)}"
 
+def _filas_de_cuenta(df, i_ref):
+    """Índices de todas las pantallas de la misma cuenta (misma plataforma y correo) que la fila i_ref."""
+    plat, corr = _n(df.at[i_ref, "Plataforma"]), _n(df.at[i_ref, "Correo"])
+    return [i for i in df.index if _n(df.at[i, "Plataforma"]) == plat and _n(df.at[i, "Correo"]) == corr]
+
+def quitar_reposo_cuenta(df, i_ref):
+    """Quita el reposo a TODA la cuenta: todas sus pantallas en reposo pasan a Disponible. Devuelve cuántas."""
+    n = 0
+    for i in _filas_de_cuenta(df, i_ref):
+        if es_reposo(df.at[i, "Estado"]):
+            df.at[i, "Estado"] = "Disponible"
+            n += 1
+    return n
+
+def poner_reposo_cuenta(df, i_ref):
+    """Manda a reposo TODA la cuenta: sus pantallas Disponibles (y la elegida) quedan en reposo. Las Ocupadas no se tocan."""
+    est = estado_reposo()
+    n = 0
+    for i in _filas_de_cuenta(df, i_ref):
+        if i == i_ref or df.at[i, "Estado"] == "Disponible":
+            df.at[i, "Estado"] = est
+            n += 1
+    return n
+
 def liberar_reposos_vencidos():
     """Pasa a 'Disponible' las cuentas cuyo reposo ya terminó. Devuelve cuántas liberó."""
     df = leer_tabla("inventario", COLUMNAS_INV)
@@ -1559,8 +1583,8 @@ elif menu == "🛒 Vender Perfiles":
             if p_sel and p_sel != "Agotado" and p_sel.startswith("🛌 EN REPOSO"):
                 st.info("💡 **Nota:** Esta cuenta está en reposo por geobloqueo. Si completas la venta, pasará a estar 'Ocupada' normalmente. Se libera sola cuando termina el reposo.")
                 i_rep_q = o_disp.index[l_perf.index(p_sel)]
-                if st.button("✅ Quitar el reposo ahora (dejarla Disponible)", key=f"quitar_rep_{i_rep_q}"):
-                    df_inv_actual.at[i_rep_q, "Estado"] = "Disponible"
+                if st.button("✅ Quitar el reposo a toda la cuenta (todas sus pantallas quedan Disponibles)", key=f"quitar_rep_{i_rep_q}"):
+                    quitar_reposo_cuenta(df_inv_actual, i_rep_q)
                     guardar_tabla("inventario", df_inv_actual, COLUMNAS_INV)
                     st.rerun()
         
@@ -2088,7 +2112,7 @@ elif menu == "🗃️ Base de Datos":
                     ni_est = ci1.selectbox("Estado", opc_est_inv, index=idx_est_inv)
                     if es_reposo(datos_fila_i["Estado"]):
                         f_fin_i = fin_reposo(datos_fila_i["Estado"])
-                        ci1.caption(f"🛌 Reposo hasta {f_fin_i.strftime('%d/%m/%Y')}. Elige 'Disponible' para quitarlo ya." if f_fin_i else "🛌 En reposo sin fecha. Elige 'Disponible' para quitarlo.")
+                        ci1.caption(f"🛌 Reposo hasta {f_fin_i.strftime('%d/%m/%Y')}. Elige 'Disponible' para quitarlo de TODA la cuenta." if f_fin_i else "🛌 En reposo sin fecha. Elige 'Disponible' para quitarlo de TODA la cuenta.")
                     
                     ni_pin = ci2.text_input("PIN", value=str(datos_fila_i["PIN"]))
                     
@@ -2105,7 +2129,10 @@ elif menu == "🗃️ Base de Datos":
                     
                     if col_btn1_i.form_submit_button("💾 Guardar Cambios", type="primary"):
                         if ni_est == "En Reposo":
-                            df_i.at[idx_real_i, "Estado"] = datos_fila_i["Estado"] if es_reposo(datos_fila_i["Estado"]) else estado_reposo()
+                            if not es_reposo(datos_fila_i["Estado"]):
+                                poner_reposo_cuenta(df_i, idx_real_i)      # reposa toda la cuenta
+                        elif ni_est == "Disponible" and es_reposo(datos_fila_i["Estado"]):
+                            quitar_reposo_cuenta(df_i, idx_real_i)         # se levanta a toda la cuenta
                         else:
                             df_i.at[idx_real_i, "Estado"] = str(ni_est)
                         df_i.at[idx_real_i, "PIN"] = str(ni_pin)

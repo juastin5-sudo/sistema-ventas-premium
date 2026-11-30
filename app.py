@@ -192,7 +192,7 @@ st.markdown("""
 
         hr { border-color: rgba(255, 255, 255, 0.05) !important; margin: 1.1rem 0 !important; }
     
-        /* Contraste: texto claro y legible en celular y tablet */
+        /* Contraste: texto claro y legible en celular y tablet (también con tema claro del equipo) */
         html { color-scheme: dark; }
         [data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] *, .stCaption, small {
             color: #d3d6de !important; opacity: 1 !important;
@@ -237,6 +237,7 @@ verificar_acceso()
 # ==============================================================================
 COLUMNAS_INV = ["Plataforma", "Correo", "Clave", "Perfil_Pantalla", "PIN", "Estado", "Fecha_Pago", "IP_Region", "Costo_Matriz"]
 PLAT_CORREO_CLIENTE = ("SPOTIFY", "CANVA")
+
 COLUMNAS_CLI = ["Cliente", "Telefono", "Plataforma", "Correo", "Perfil_Pantalla", "Fecha_Inicio", "Fecha_Corte", "Metodo_Pago", "Monto", "Clave_Spotify", "Estado_Servicio", "Fecha_Congelamiento", "Meses_Contratados"]
 COLUMNAS_PRE = ["Plataforma", "Costo_Matriz", "Precio_Venta_Perfil"]
 COLUMNAS_PAG = ["Fecha", "Cliente", "Plataforma", "Correo", "Perfil_Pantalla", "Monto", "Metodo_Pago", "Meses", "Tipo"]
@@ -254,11 +255,20 @@ PLANTILLAS_DEFECTO = {
 
 def get_headers():
     key = st.secrets["SUPABASE_KEY"]
-    return {"apikey": key, "Authorization": f"Bearer {key}", "Content-Type": "application/json", "Prefer": "return=minimal"}
+    return {
+        "apikey": key,
+        "Authorization": f"Bearer {key}",
+        "Content-Type": "application/json",
+        "Prefer": "return=minimal"
+    }
 
 def get_headers_get():
     key = st.secrets["SUPABASE_KEY"]
-    return {"apikey": key, "Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+    return {
+        "apikey": key,
+        "Authorization": f"Bearer {key}",
+        "Content-Type": "application/json"
+    }
 
 def to_float(val):
     try:
@@ -297,6 +307,7 @@ def guardar_tabla(tabla, df, columnas):
             st.error(f"Error al borrar en {tabla}: {r_del.status_code} - {r_del.text}")
             st.cache_data.clear()
             return
+
         if not df.empty:
             df_clean = df[columnas].fillna("").astype(str)
             records = df_clean.to_dict(orient="records")
@@ -332,7 +343,8 @@ def agregar_filas(tabla, df, columnas):
 
 # --- HISTORIAL SPOTIFY (Guardado Silencioso) ---
 def registrar_historial_spotify(correo_cliente, cuenta_matriz):
-    if not correo_cliente or not cuenta_matriz: return
+    if not correo_cliente or not cuenta_matriz: 
+        return
     df_his = pd.DataFrame([{
         "Correo_Cliente": str(correo_cliente).lower().strip(), 
         "Cuenta_Matriz": str(cuenta_matriz).lower().strip(), 
@@ -342,7 +354,7 @@ def registrar_historial_spotify(correo_cliente, cuenta_matriz):
         url_ins = f"{st.secrets['SUPABASE_URL']}/rest/v1/historial_spotify"
         requests.post(url_ins, headers=get_headers(), json=df_his.to_dict(orient="records"), timeout=5)
     except:
-        pass # Falla silenciosa si la tabla aún no existe
+        pass
 
 def obtener_tasa_binance():
     url = "https://p2p.binance.com/bapi/c2c/v2/friendly/c2c/adv/search"
@@ -376,9 +388,10 @@ def sumar_meses(fecha_obj, meses):
     return date(anio, mes, dia)
 
 def obtener_multiplicador_y_fecha(duracion_str, f_base=None):
-    """Devuelve (multiplicador_float, fecha_corte). El multiplicador se usa para multiplicar el precio y guardar en Meses_Contratados."""
-    if f_base is None: f_base = hoy_ve()
-    if isinstance(duracion_str, (int, float)): # Fallback por si acaso
+    if f_base is None: 
+        f_base = hoy_ve()
+        
+    if isinstance(duracion_str, (int, float)):
         return float(duracion_str), sumar_meses(f_base, int(duracion_str) if duracion_str >= 1 else 1)
         
     duracion_str = str(duracion_str)
@@ -391,13 +404,13 @@ def obtener_multiplicador_y_fecha(duracion_str, f_base=None):
     return 1.0, sumar_meses(f_base, 1)
 
 def registrar_pagos(lista):
-    if not lista: return True
+    if not lista:
+        return True
     ok = agregar_filas("pagos", pd.DataFrame(lista), COLUMNAS_PAG)
     if not ok:
-        st.session_state.error_pagos = "⚠️ La venta se guardó, pero NO se pudo anotar en el historial de pagos. Revisa que la tabla 'pagos' exista en Supabase."
+        st.session_state.error_pagos = "⚠️ La venta se guardó, pero NO se pudo anotar en el historial de pagos."
     return ok
-
-DIAS_CICLO_MATRIZ = 31
+    DIAS_CICLO_MATRIZ = 31
 DIAS_AVISO_MATRIZ = 3
 
 def costo_con_extras(df_inv, plataforma, correo, costo_base):
@@ -882,7 +895,6 @@ def datos_acceso_servicio(df_inv, fila_cli):
     return d["Plataforma"], d["Correo"], d["Clave"], d["Perfil_Pantalla"], d["PIN"]
 
 inicializar_archivos()
-
 # ==============================================================================
 # 3. NAVEGACIÓN LATERAL
 # ==============================================================================
@@ -916,7 +928,8 @@ st.title("Panel Central de Cuentas")
 st.caption(f"Hoy es {hoy_ve().strftime('%d/%m/%Y')} · {ahora_ve().strftime('%I:%M %p')} (hora de Venezuela)")
 if "error_pagos" in st.session_state:
     st.error(st.session_state.pop("error_pagos"))
-    # ==============================================================================
+
+# ==============================================================================
 # MÓDULO 0: PANEL DIARIO 
 # ==============================================================================
 if "aviso_codigos" in st.session_state:
@@ -1175,6 +1188,7 @@ if menu == "📌 Panel Diario":
                                             
                                             st.caption(f"📧 {row['Correo']}  ·  🔑 {clave_acc}" + (f"  ·  PIN {pin_acc}" if str(pin_acc).strip() else ""))
                                             
+                                            # AVISO DE MATRIZ PARA SPOTIFY/CANVA
                                             if row["Plataforma"] in PLAT_CORREO_CLIENTE and i_acc is not None:
                                                 correo_matriz = df_inv_res.loc[i_acc, "Correo"]
                                                 st.info(f"👑 **Cuenta Matriz ({row['Plataforma']}):** Entra a ` {correo_matriz} ` con clave ` {clave_acc} ` para gestionar los cupos o sacar al cliente.")
@@ -1219,7 +1233,7 @@ if menu == "📌 Panel Diario":
                                             
                                     sugerido = round(sugerido, 2)
                                     opc = c_r2.selectbox("Acción:", ["---", "✅ Sí Renovó (Extender)", "❌ No Renovó (Cortar)"], key=f"acc_{cli}")
-                                    monto_recibido = c_r3.number_input("Monto recibido ($)", min_value=0.0, step=0.5, value=float(sugerido), key=f"mrec_{cli}")
+                                    monto_recibido = c_r3.number_input("Monto recibido ($)", min_value=0.0, step=0.5, value=float(sugerido), key=f"mrec_{cli}_{sugerido}")
 
                                     if st.button("⚡ Procesar", type="primary", key=f"proc_{cli}"):
                                         if opc == "---":
@@ -1312,8 +1326,11 @@ if menu == "📌 Panel Diario":
                             reg_m = regs_cta[0] if regs_cta else ""
                             st.markdown(f"**{row['Plataforma']}** · " + (f"🌎 **{reg_m}**" if reg_m else "🌎 _sin región (anótala en Finanzas)_") + f" · {est}")
                             st.caption(f"{row['Correo']}  \n💸 ${c_mat:.2f}{txt_extra} · {c_mat * st.session_state.tasa_cambio:,.2f} Bs")
+                            
+                            # LÓGICA DE PAGO MATRIX EXACTO
                             base_pago = row["Fecha_Real"].date()
                             nueva_31 = sumar_meses(base_pago, 1)
+                            
                             if st.button(f"✅ Ya pagué → próximo pago {nueva_31.strftime('%d/%m/%Y')}", key=f"bp31_{str(idx)}", type="primary", use_container_width=True):
                                 actualizar_fecha_pago(row["Plataforma"], row["Correo"], nueva_31)
                                 st.rerun()
@@ -1345,6 +1362,7 @@ elif menu == "📦 Registrar Cuentas":
     with col1:
         plataforma = st.selectbox("Plataforma (Se añaden desde Finanzas)", lista_plataformas, key="reg_plat")
         
+        # CAMBIO: perfil extra y cuenta en reposo
         es_extra = st.checkbox("➕ Es un perfil extra (se paga junto a otra cuenta matriz)", key="reg_extra")
         en_reposo = st.checkbox("🛌 Mandar a reposo temporal por geobloqueo (Ej. Netflix Egipto)", key="reg_reposo", help="Si lo marcas, la cuenta no saldrá a la venta de inmediato. Quedará en la bandeja de 'En Reposo' del Panel Diario hasta que decidas liberarla.")
         
@@ -1364,9 +1382,10 @@ elif menu == "📦 Registrar Cuentas":
         correo = st.text_input("Correo del perfil extra" if es_extra else "Correo de la cuenta principal", key="reg_correo")
         clave = st.text_input("Clave de la cuenta", key="reg_clave")
         if es_extra:
-            costo_matriz_input = st.number_input("Costo del extra ($)", min_value=0.0, step=0.5, value=float(costo_catalogo(df_precios_act, f"{plataforma} EXTRA")), key=f"reg_costo_extra_{plataforma}")
+            costo_matriz_input = st.number_input("Costo del extra ($)", min_value=0.0, step=0.5, value=float(costo_catalogo(df_precios_act, f"{plataforma} EXTRA")), key=f"reg_costo_extra_{plataforma}", help="Lo que cuesta este extra en la factura de la matriz. Viene de Finanzas (producto EXTRA), y lo puedes cambiar.")
+            st.caption("💡 Este costo se suma al pago de la cuenta matriz en el Panel Diario.")
         else:
-            costo_matriz_input = st.number_input("Costo de esta cuenta ($)", min_value=0.0, step=0.5, value=float(costo_catalogo(df_precios_act, plataforma)), key=f"reg_costo_{plataforma}")
+            costo_matriz_input = st.number_input("Costo de esta cuenta ($)", min_value=0.0, step=0.5, value=float(costo_catalogo(df_precios_act, plataforma)), key=f"reg_costo_{plataforma}", help="Viene del costo que pusiste en Finanzas para esta plataforma. Cámbialo si esta cuenta costó distinto (0 si es autopagable).")
     with col2:
         if es_extra:
             st.info("➕ **Perfil extra:** se registra 1 perfil, con la fecha de pago de su matriz y su propio costo.")
@@ -1383,7 +1402,7 @@ elif menu == "📦 Registrar Cuentas":
                 cantidad_perfiles = st.number_input("Cupos del equipo (invitaciones)", min_value=1, max_value=100, value=10, key="reg_cant_canva")
             else:
                 cantidad_perfiles = st.number_input("Perfiles a vender", min_value=1, max_value=15, value=5, key="reg_cant")
-            fecha_pago_cuenta = st.date_input("Día de próximo pago al proveedor", value=hoy_ve() + timedelta(days=DIAS_CICLO_MATRIZ), key="reg_fecha")
+            fecha_pago_cuenta = st.date_input("Día de próximo pago al proveedor (por defecto, 31 días)", value=hoy_ve() + timedelta(days=DIAS_CICLO_MATRIZ), key="reg_fecha")
             ip_region = st.text_input("IP / Región (Ej: USA, Autopagable)", key="reg_ip")
         
     st.markdown("---")
@@ -1434,6 +1453,7 @@ elif menu == "📦 Registrar Cuentas":
                     for fila_np in n_perf:
                         if _n(fila_np["Perfil_Pantalla"]) in ya_estan:
                             continue
+                        # el perfil nuevo hereda los datos de la cuenta que ya existía
                         fila_np.update({"Clave": base_cta["Clave"], "Fecha_Pago": base_cta["Fecha_Pago"], "IP_Region": base_cta["IP_Region"], "Costo_Matriz": base_cta["Costo_Matriz"]})
                         nuevos_ok.append(fila_np)
                     nota_dup = f" Esa cuenta ya existía: no dupliqué {len(n_perf) - len(nuevos_ok)} perfil(es) que ya estaban."
@@ -1445,8 +1465,7 @@ elif menu == "📦 Registrar Cuentas":
                 if ok:
                     st.success("¡Cuenta guardada exitosamente en la Base de Datos de la nube!" + nota_dup)
                     st.session_state.pines_azar = [str(random.randint(1000, 9999)) for _ in range(50)]
-
-# ==============================================================================
+                    # ==============================================================================
 # MÓDULO 2: VENTAS 
 # ==============================================================================
 elif menu == "🛒 Vender Perfiles":
@@ -1508,6 +1527,7 @@ elif menu == "🛒 Vender Perfiles":
                     else:
                         cl_cli_in = ""
                         
+                    # REGLA DE 12 MESES SPOTIFY
                     if plat_v == "SPOTIFY" and c_cli_in.strip():
                         try:
                             df_his = leer_tabla("historial_spotify", COLUMNAS_HIS)
@@ -1519,7 +1539,7 @@ elif menu == "🛒 Vender Perfiles":
                                     if matriz_previa != matriz_actual:
                                         st.warning(f"⚠️ **¡Regla de 12 meses de Spotify!** Este cliente pertenecía a la familia `{matriz_previa}`. Si lo metes en la matriz actual (`{matriz_actual}`), Spotify lo bloqueará. Véndele un cupo en su familia original.")
                         except:
-                            pass
+                            pass # Falla silenciosa si la tabla no existe
                             
                     n_fin = c_cli_in if c_cli_in.strip() else str(d_p["Perfil_Pantalla"])
                     pin_asig = "N/A"
@@ -1667,7 +1687,8 @@ elif menu == "🛒 Vender Perfiles":
                         st.session_state.m_copia = m_uni.strip()
                         st.session_state.carrito = []
                         st.rerun()
-                        # ==============================================================================
+
+# ==============================================================================
 # MÓDULO 3: BASE DE DATOS
 # ==============================================================================
 elif menu == "🗃️ Base de Datos":
@@ -2054,7 +2075,7 @@ elif menu == "🗃️ Base de Datos":
             if cta_del != "--- Seleccione ---":
                 plat_del, corr_del = cta_del.split(" | ", 1)
                 n_perf_del = len(df_i[(df_i["Plataforma"] == plat_del) & (df_i["Correo"] == corr_del)])
-                extras_del = df_i[(df_i["Plataforma"] == plat_del) & (df_i["IP_Region"] == f"EXTRA de {corr_del}")])
+                extras_del = df_i[(df_i["Plataforma"] == plat_del) & (df_i["IP_Region"] == f"EXTRA de {corr_del}")]
                 df_c_del = leer_tabla("clientes", COLUMNAS_CLI)
                 cli_del = df_c_del[(df_c_del["Plataforma"] == plat_del) & (df_c_del["Correo"] == corr_del)]
                 st.info(f"Esta cuenta tiene **{n_perf_del} perfiles**, **{len(extras_del)} perfil(es) extra** vinculados y **{cli_del['Cliente'].nunique()} cliente(s)** ({len(cli_del)} servicios).")
@@ -2490,7 +2511,6 @@ elif menu == "🛠️ Soportes":
                 
                 filas_ed = []
                 for idx, r in cong.iterrows():
-                    # Opciones de pantallas limitadas a la misma plataforma del cliente
                     opc_disp = disp[disp["Plataforma"] == r["Plataforma"]]
                     lista_opc = ["--- (Dejar esperando)"] + [f"{rd['Correo']} - {rd['Perfil_Pantalla']} (ID:{_id})" for _id, rd in opc_disp.iterrows()]
                     
@@ -2515,7 +2535,7 @@ elif menu == "🛠️ Soportes":
                         "Días Extra (Regalo)": st.column_config.NumberColumn(min_value=0, max_value=30, width="small"),
                         "Nueva Pantalla": st.column_config.SelectboxColumn(
                             "Asignar Nueva Pantalla",
-                            options=df_ed["_lista_opciones"].sum() if not df_ed.empty else [], # Unifica todas las opciones para que el editor las lea, aunque validamos abajo
+                            options=df_ed["_lista_opciones"].sum() if not df_ed.empty else [], 
                             width="large"
                         )
                     },
@@ -2536,23 +2556,19 @@ elif menu == "🛠️ Soportes":
                             cli_r = df_cli_m.loc[id_cli]
                             inv_n = df_inv_m.loc[id_inv_new]
                             
-                            # Validar que no se asigne la misma pantalla dos veces en el mismo lote
                             if df_inv_m.at[id_inv_new, "Estado"] == "Ocupado":
                                 st.error(f"⚠️ Intentaste asignar la misma pantalla a dos clientes distintos. Revisa las asignaciones.")
                                 st.stop()
                             
-                            # Liberar vieja (si existía y no estaba ya en revisión por otro lado)
                             old_i = buscar_fila_inv(df_inv_m, cli_r)
                             if old_i is not None:
                                 df_inv_m.at[old_i, "Estado"] = "🔴 En Revisión"
                             
-                            # Reasignar en Cliente
                             df_cli_m.at[id_cli, "Correo"] = inv_n["Correo"]
                             df_cli_m.at[id_cli, "Perfil_Pantalla"] = inv_n["Perfil_Pantalla"]
                             df_cli_m.at[id_cli, "Clave_Spotify"] = ""
                             df_cli_m.at[id_cli, "Estado_Servicio"] = "Activo"
                             
-                            # Calcular nueva fecha de corte
                             try:
                                 fc_congelada = datetime.strptime(cli_r["Fecha_Congelamiento"], "%Y-%m-%d").date()
                             except:
@@ -2568,11 +2584,9 @@ elif menu == "🛠️ Soportes":
                             df_cli_m.at[id_cli, "Fecha_Corte"] = str(nueva_fc)
                             df_cli_m.at[id_cli, "Fecha_Congelamiento"] = ""
                             
-                            # Reasignar en Inventario
                             df_inv_m.at[id_inv_new, "Estado"] = "Ocupado"
                             hubo_cambios = True
                             
-                            # Preparar mensaje
                             plantilla_dat = cargar_plantilla("soporte")
                             cuerpo = plantilla_dat.replace("[plataforma]", cli_r["Plataforma"]).replace("[correo]", inv_n["Correo"]).replace("[clave]", inv_n["Clave"]).replace("[perfil]", inv_n["Perfil_Pantalla"]).replace("[pin]", inv_n["PIN"]).replace("[fecha_corte]", nueva_fc.strftime('%d/%m/%Y'))
                             
@@ -2656,6 +2670,9 @@ elif menu == "🛠️ Soportes":
                             try: f_txt = pd.to_datetime(df_cli_rep.loc[i_dat]["Fecha_Corte"]).strftime('%d/%m/%Y')
                             except: f_txt = str(df_cli_rep.loc[i_dat]["Fecha_Corte"])
                             fechas_dat.append(f_txt); partes_dat.append(cargar_plantilla("venta").replace("[plataforma]", str(acc[0])).replace("[correo]", str(acc[1])).replace("[clave]", str(acc[2])).replace("[perfil]", str(acc[3])).replace("[pin]", str(acc[4])).replace("[fecha_corte]", f_txt).strip())
+                    if len(partes_dat) > 1 and len(set(fechas_dat)) == 1:
+                        partes_dat = ["\n".join(ln for ln in p.split("\n") if fechas_dat[0] not in ln).strip() for p in partes_dat]
+                        partes_dat.append(f"*Vence el*: {fechas_dat[0]} (todos tus servicios)")
                     if partes_dat: st.code("¡Hola! Aquí tienes tus datos de acceso 🙌\n\n" + "\n\n".join(partes_dat) + ("\n\n" + mensaje_acceso_codigos(cli_rep, df_cli_rep) if mensaje_acceso_codigos(cli_rep, df_cli_rep) else ""), language="markdown")
                 elif tipo_rep == "🔢 PIN no coincide":
                     if not m_inv_rep.empty:
@@ -2737,4 +2754,14 @@ elif menu == "⚙️ Configuración":
                 nombres_ref.setdefault(clave_nombre(rr["Cliente"]), str(rr["Cliente"]))
             tabla_cod = pd.DataFrame([{
                 "Cliente": nombres_ref.get(f[0], f[0]), "Usuario": f[1], "Clave": f[2],
-                "Correos permitidos": f[3] or "", "Estado":
+                "Correos permitidos": f[3] or "", "Estado": "🟢 Activo" if f[4] == 1 else "🔴 Suspendido"} for f in filas_cod])
+            st.dataframe(tabla_cod, hide_index=True)
+            cli_msg = st.selectbox("Mensaje de acceso para:", ["--- Seleccione ---"] + sorted(tabla_cod["Cliente"].tolist()), key="cfg_cod_cli")
+            if cli_msg != "--- Seleccione ---":
+                msg_acc = mensaje_acceso_codigos(cli_msg, df_cli_cfg)
+                if msg_acc:
+                    st.code(msg_acc, language="markdown")
+                else:
+                    st.info("Este cliente no tiene Netflix, Disney ni Amazon activos.")
+        elif filas_cod is not None:
+            st.info("Aún no hay clientes en la página de códigos. Pulsa «Sincronizar ahora» para crearlos.")

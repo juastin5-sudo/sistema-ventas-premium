@@ -567,10 +567,7 @@ def es_spotify_con_correo_cliente(fila_cli):
     return fila_cli["Plataforma"] in PLAT_CORREO_CLIENTE and str(fila_cli["Perfil_Pantalla"]) == str(fila_cli["Correo"])
 
 def liberar_al_cortar(df_inv, i_inv, fila_cli):
-    if es_spotify_con_correo_cliente(fila_cli):
-        df_inv.at[i_inv, "Estado"] = "Disponible"
-        df_inv.at[i_inv, "Perfil_Pantalla"] = "Cupo libre"
-        return "libre"
+    # En Spotify/Canva el cupo queda "por limpiar" con el correo del cliente a la vista, hasta que lo saques del plan.
     df_inv.at[i_inv, "Estado"] = "🔴 En Revisión"
     return "revision"
 
@@ -662,27 +659,42 @@ def liberar_reposos_vencidos():
         guardar_tabla("inventario", df, COLUMNAS_INV)
     return n
 
-def meses_a_cobrar(fecha_corte, hoy):
-    """Meses que debe pagar un servicio para quedar al día: los mínimos para que su nueva fecha de corte pase de hoy.
-    Ej.: venció hace 38 días -> 1 mes lo deja vencido hace 8 días -> son 2 meses. Si no está vencido, es 1."""
+def meses_a_cobrar(fecha_corte, hoy, plan_meses=1):
+    """Meses que debe pagar un servicio: los que su plan trae (1, 3...) o, si está vencido, los mínimos para quedar al día.
+    Ej.: plan mensual vencido hace 38 días -> 1 mes lo deja vencido hace 8 días -> son 2 meses."""
     n = 1
     while n < 60 and sumar_meses(fecha_corte, n) <= hoy:
         n += 1
-    return n
+    return max(n, plan_meses)
 
-def monto_linea(fila, meses, df_pre, df_inv):
-    """Cuánto cobrar por un servicio de cliente durante `meses` meses (precio del paquete si existe, si no el precio mensual)."""
-    m_prev = max(int(to_float(fila["Meses_Contratados"])), 1)
+def _producto_linea(fila, df_inv):
     i_inv = buscar_fila_inv(df_inv, fila)
     es_ext = i_inv is not None and str(df_inv.loc[i_inv, "IP_Region"]).startswith("EXTRA de ")
-    prod = f"{fila['Plataforma']} EXTRA" if es_ext else fila["Plataforma"]
+    return f"{fila['Plataforma']} EXTRA" if es_ext else fila["Plataforma"]
+
+def precio_lista_linea(fila, meses, df_pre, df_inv):
+    """Precio normal del catálogo para ese servicio y esos meses (None si no está en el catálogo)."""
+    prod = _producto_linea(fila, df_inv)
     p_paq = precio_paquete(df_pre, prod, meses)
-    p_base = precio_producto(df_pre, prod)
     if p_paq is not None:
         return p_paq
-    if m_prev > 1 and p_base:
-        return p_base * meses
-    return to_float(fila["Monto"]) / m_prev * meses
+    p_base = precio_producto(df_pre, prod)
+    return p_base * meses if p_base else None
+
+def monto_linea(fila, meses, df_pre, df_inv):
+    """Cuánto sugerir por un servicio durante `meses` meses.
+    Si el cliente tiene un precio propio (distinto al del catálogo para su plan, por ejemplo un descuento), se sugiere ese mismo precio.
+    Si no, el precio del catálogo."""
+    m_plan = max(int(to_float(fila["Meses_Contratados"])), 1)
+    guardado = to_float(fila["Monto"])
+    tasa_cli = guardado / m_plan
+    lista_plan = precio_lista_linea(fila, m_plan, df_pre, df_inv)
+    if guardado > 0 and lista_plan is not None and abs(guardado - lista_plan) > 0.01:
+        return tasa_cli * meses
+    lista = precio_lista_linea(fila, meses, df_pre, df_inv)
+    if lista is not None:
+        return lista
+    return tasa_cli * meses
 
 def reasignar_servicio(df_c, df_inv, idx_c, nuevo_i, correo_cli, ant_revision):
     fila = df_c.loc[idx_c]
@@ -1137,12 +1149,15 @@ if menu == "📌 Panel Diario":
                         cta_prev = cta_act
                     es_spot_r = row_r["Plataforma"] in PLAT_CORREO_CLIENTE
                     cr0, cr1, cr2, cr3, cr4 = st.columns([2, 3, 2, 2, 2])
-                    cr0.markdown(f"**{row_r['Plataforma']}**  \n{row_r['Perfil_Pantalla']}")
+                    if es_spot_r and "@" in str(row_r["Perfil_Pantalla"]):
+                        cr0.markdown(f"**{row_r['Plataforma']}**  \n🎵 Sacar a:  \n`{row_r['Perfil_Pantalla']}`")
+                    else:
+                        cr0.markdown(f"**{row_r['Plataforma']}**  \n{row_r['Perfil_Pantalla']}")
                     cr1.code(row_r["Correo"], language="markdown")
                     cr2.code(row_r["Clave"], language="markdown")
                     if es_spot_r:
                         nombre_cupo = cr3.text_input("Nombre del cupo libre", value="Cupo libre" if "@" in str(row_r["Perfil_Pantalla"]) else str(row_r["Perfil_Pantalla"]), key=f"rn_{idx_r}", label_visibility="collapsed", placeholder="Nombre del cupo")
-                        if cr4.button("✅ Reactivar", key=f"rbs_{idx_r}", type="primary", use_container_width=True):
+                        if cr4.button("✅ Ya lo saqué", key=f"rbs_{idx_r}", type="primary", use_container_width=True, help="Lo sacaste del plan: el cupo vuelve a quedar Disponible."):
                             df_inv_res.at[idx_r, "Estado"] = "Disponible"
                             df_inv_res.at[idx_r, "Perfil_Pantalla"] = nombre_cupo.strip() or "Cupo libre"
                             guardar_tabla("inventario", df_inv_res, COLUMNAS_INV)
@@ -1207,20 +1222,17 @@ if menu == "📌 Panel Diario":
                     df_pre_cob = leer_tabla("precios", COLUMNAS_PRE)
                     resumen_cli = []
                     for cli_n, g_cli in df_vencidos.groupby("Cliente", sort=False):
-                        tot_c, max_m, sacar_c = 0.0, 1, False
+                        tot_c, max_m = 0.0, 1
                         for _, r_g in g_cli.iterrows():
-                            m_g = meses_a_cobrar(r_g["Fecha_Real"].date(), hoy_ve())
+                            m_g = meses_a_cobrar(r_g["Fecha_Real"].date(), hoy_ve(), max(int(to_float(r_g["Meses_Contratados"])), 1))
                             tot_c += monto_linea(r_g, m_g, df_pre_cob, df_inv_res)
                             max_m = max(max_m, m_g)
-                            if r_g["Plataforma"] in PLAT_CORREO_CLIENTE and (r_g["Fecha_Real"] - hoy_pd).days <= 0:
-                                sacar_c = True
                         resumen_cli.append({
                             "cli": cli_n,
                             "dias": int((g_cli["Fecha_Real"] - hoy_pd).dt.days.min()),
                             "n": len(g_cli),
                             "total": tot_c,
                             "meses": max_m,
-                            "sacar": sacar_c,
                         })
                     resumen_cli.sort(key=lambda r: (r["dias"], str(r["cli"]).lower()))
                     n_v = sum(1 for r in resumen_cli if r["dias"] < 0)
@@ -1262,7 +1274,7 @@ if menu == "📌 Panel Diario":
                                 ico, txt_d = "🔵", f"en {d_c} d"
                             k_btn = "ab_" + hashlib.md5(str(cli).encode()).hexdigest()[:10]
                             f1, f2, f3 = st.columns([5, 3, 2])
-                            extra_f = (f" · debe {r_c['meses']} meses" if r_c["meses"] > 1 else "") + (" · 🎵 sacar del plan" if r_c["sacar"] else "")
+                            extra_f = f" · {r_c['meses']} meses" if r_c["meses"] > 1 else ""
                             f1.markdown(f"{ico} **{cli}**  \n<span style='opacity:.65;font-size:.85rem'>{r_c['n']} serv. · {txt_d}{extra_f}</span>", unsafe_allow_html=True)
                             f2.markdown(f"**${r_c['total']:.2f}**")
                             f3.button("Cerrar" if abierto == cli else "Atender", key=k_btn, on_click=_abrir_cobro, args=(cli,), use_container_width=True,
@@ -1284,24 +1296,30 @@ if menu == "📌 Panel Diario":
                                 hc2.code(telefono_cli, language="markdown")
 
                                 with st.container():
-                                    meses_ren = st.number_input("Meses a cobrar (0 = los que debe cada servicio para quedar al día)", min_value=0, max_value=12, value=0, key=f"mren2_{cli}",
-                                                                help="Con 0 la página calcula los meses que hacen falta por servicio. Por ejemplo, vencido hace 38 días = 2 meses.")
+                                    with st.expander("⚙️ Ajustes: meses a cobrar"):
+                                        meses_ren = st.number_input("Meses a cobrar (0 = los que corresponden a cada servicio)", min_value=0, max_value=12, value=0, key=f"mren2_{cli}",
+                                                                    help="Con 0, la página usa el plan de cada servicio y, si está vencido, los meses que hacen falta para quedar al día (vencido hace 38 días = 2 meses).")
                                     checklines_seleccionados = []
                                     lineas_cobro = {}
-                                    avisos_plan = []
                                     total_usd_combo = 0.0
+                                    total_lista = 0.0
                                     txt_serv = ""
+                                    detalle_acceso = []
 
                                     for idx_row, row in df_cli_actual.iterrows():
                                         dias = (row["Fecha_Real"] - hoy_pd).days
-                                        txt_venc = f"Hace {abs(dias)}d" if dias < 0 else ("Hoy" if dias == 0 else f"En {dias}d")
-                                        m_i = int(meses_ren) if meses_ren > 0 else meses_a_cobrar(row["Fecha_Real"].date(), hoy_ve())
+                                        txt_venc = f"hace {abs(dias)} d" if dias < 0 else ("hoy" if dias == 0 else f"en {dias} d")
+                                        plan_l = max(int(to_float(row["Meses_Contratados"])), 1)
+                                        m_i = int(meses_ren) if meses_ren > 0 else meses_a_cobrar(row["Fecha_Real"].date(), hoy_ve(), plan_l)
                                         m_item = monto_linea(row, m_i, df_pre_cob, df_inv_res)
-                                        txt_m = f" | {m_i} meses" if m_i > 1 else ""
-                                        if st.checkbox(f"• {row['Plataforma']} ({row['Perfil_Pantalla']}) | {txt_venc}{txt_m} | ${m_item:.2f}", value=True, key=f"chk_{str(idx_row)}"):
+                                        p_lista = precio_lista_linea(row, m_i, df_pre_cob, df_inv_res)
+                                        txt_m = f" · {m_i} meses" if m_i > 1 else ""
+                                        perfil_corto = "" if es_spotify_con_correo_cliente(row) else f" ({row['Perfil_Pantalla']})"
+                                        if st.checkbox(f"{row['Plataforma']}{perfil_corto} · {txt_venc}{txt_m} · ${m_item:.2f}", value=True, key=f"chk_{str(idx_row)}"):
                                             checklines_seleccionados.append(idx_row)
                                             lineas_cobro[idx_row] = (m_i, m_item)
                                             total_usd_combo += m_item
+                                            total_lista += p_lista if p_lista is not None else m_item
                                             i_acc = buscar_fila_inv(df_inv_res, row)
                                             clave_acc = df_inv_res.loc[i_acc, "Clave"] if i_acc is not None else ""
                                             pin_acc = df_inv_res.loc[i_acc, "PIN"] if i_acc is not None else ""
@@ -1309,36 +1327,49 @@ if menu == "📌 Panel Diario":
                                                 # el cliente entra con su propio correo: nunca se manda la clave de la cuenta matriz
                                                 clave_acc = row.get("Clave_Spotify", "")
                                                 pin_acc = ""
-                                                if dias <= 0 and i_acc is not None:
-                                                    avisos_plan.append((row["Plataforma"], df_inv_res.loc[i_acc, "Correo"], df_inv_res.loc[i_acc, "Clave"], row["Perfil_Pantalla"]))
                                             txt_serv += f"- {row['Plataforma']} · Perfil: {row['Perfil_Pantalla']}\n  Correo: {row['Correo']}\n  Clave: {clave_acc}"
                                             if str(pin_acc).strip():
                                                 txt_serv += f"\n  PIN: {pin_acc}"
                                             txt_serv += "\n"
-                                            st.caption(f"📧 {row['Correo']}  ·  🔑 {clave_acc}" + (f"  ·  PIN {pin_acc}" if str(pin_acc).strip() else ""))
+                                            detalle_acceso.append(f"**{row['Plataforma']}**  \n📧 {row['Correo']}  ·  🔑 {clave_acc}" + (f"  ·  PIN {pin_acc}" if str(pin_acc).strip() else ""))
 
-                                    for plat_p, corr_p, clave_p, cli_p in avisos_plan:
-                                        st.warning(f"🎵 **Si no paga, sácalo del plan de {plat_p}.** Entra a la cuenta matriz con estos datos y quita a `{cli_p}`:")
-                                        st.code(str(corr_p), language="markdown")
-                                        if str(clave_p).strip():
-                                            st.code(str(clave_p), language="markdown")
+                                    if detalle_acceso:
+                                        with st.expander("🔑 Ver datos de acceso"):
+                                            for d_a in detalle_acceso:
+                                                st.markdown(d_a)
 
-                                    t_bs = total_usd_combo * st.session_state.tasa_cambio
-                                    st.markdown(f"**Total: ${total_usd_combo:.2f} USD | {t_bs:,.2f} Bs**")
+                                    sugerido = round(total_usd_combo, 2)
+                                    total_final = st.number_input("💲 Total a cobrar ($) — puedes cambiarlo si das descuento", min_value=0.0, step=0.5, value=float(sugerido),
+                                                                  key=f"tot_{cli}_{meses_ren}_{sugerido}")
+                                    t_bs = total_final * st.session_state.tasa_cambio
+                                    pct_desc = ((total_lista - total_final) / total_lista * 100) if total_lista > 0 else 0.0
+                                    txt_pct = f"{pct_desc:.1f}".rstrip("0").rstrip(".")
+                                    if pct_desc >= 0.5:
+                                        st.success(f"🏷️ Precio normal ${total_lista:.2f} → cobrando ${total_final:.2f} · **descuento de {txt_pct}%** (−${total_lista - total_final:.2f})")
+                                    elif pct_desc <= -0.5:
+                                        st.info(f"Precio normal ${total_lista:.2f} → cobrando ${total_final:.2f} (${total_final - total_lista:.2f} más que el precio normal)")
+                                    st.markdown(f"**{total_final:.2f} USD  |  {t_bs:,.2f} Bs**")
 
-                                    msg_cobro = cargar_plantilla("cobro").replace("[cliente]", cli).replace("[servicios]", txt_serv.strip()).replace("[monto_usd]", f"{total_usd_combo:.2f}").replace("[monto_bs]", f"{t_bs:,.2f}").strip()
+                                    plantilla_cobro = cargar_plantilla("cobro")
+                                    txt_desc_msg = f"🎁 Te estoy aplicando un {txt_pct}% de descuento." if pct_desc >= 0.5 else ""
+                                    msg_cobro = plantilla_cobro.replace("[cliente]", cli).replace("[servicios]", txt_serv.strip()).replace("[monto_usd]", f"{total_final:.2f}").replace("[monto_bs]", f"{t_bs:,.2f}")
+                                    if "[descuento]" in plantilla_cobro:
+                                        msg_cobro = msg_cobro.replace("[descuento]", txt_desc_msg)
+                                    elif txt_desc_msg:
+                                        msg_cobro = msg_cobro.rstrip() + "\n\n" + txt_desc_msg
+                                    msg_cobro = msg_cobro.strip()
                                     url_wa = enlace_whatsapp(telefono_cli, msg_cobro)
                                     if url_wa:
-                                        st.link_button("💬 Cobrar por WhatsApp", url_wa, use_container_width=True)
+                                        st.link_button("💬 Cobrar por WhatsApp", url_wa, use_container_width=True, type="primary")
                                     else:
                                         st.caption("⚠️ Este cliente no tiene un teléfono válido para abrir WhatsApp (edítalo en Editar Cliente).")
                                     with st.expander("📋 Ver mensaje"):
                                         st.code(msg_cobro, language="markdown")
 
+                                    st.markdown("---")
                                     c_r2, c_r3 = st.columns([2, 2])
-                                    sugerido = round(total_usd_combo, 2)
                                     opc = c_r2.selectbox("Acción:", ["---", "✅ Sí Renovó (Extender)", "❌ No Renovó (Cortar)"], key=f"acc_{cli}")
-                                    monto_recibido = c_r3.number_input("Monto recibido ($)", min_value=0.0, step=0.5, value=float(sugerido), key=f"mrec_{cli}_{meses_ren}_{sugerido}")
+                                    monto_recibido = c_r3.number_input("Monto recibido ($)", min_value=0.0, step=0.5, value=float(total_final), key=f"mrec_{cli}_{meses_ren}_{total_final}")
 
                                     if st.button("⚡ Procesar", type="primary", key=f"proc_{cli}"):
                                         if opc == "---":
@@ -1353,14 +1384,14 @@ if menu == "📌 Panel Diario":
                                                 for idx_row in checklines_seleccionados:
                                                     f_vieja = datetime.strptime(df_full_cli.loc[idx_row, "Fecha_Corte"], "%Y-%m-%d").date()
                                                     m_l, monto_l = lineas_cobro[idx_row]
-                                                    if monto_recibido > 0:
-                                                        parte = (monto_l / total_usd_combo) if total_usd_combo > 0 else 1 / len(checklines_seleccionados)
-                                                        monto_ren = monto_recibido * parte
-                                                    else:
-                                                        monto_ren = monto_l
-                                                    df_full_cli.at[idx_row, "Meses_Contratados"] = str(m_l)
+                                                    parte = (monto_l / total_usd_combo) if total_usd_combo > 0 else 1 / len(checklines_seleccionados)
+                                                    pactado = total_final * parte                      # lo que se acordó cobrar por este servicio
+                                                    monto_ren = (monto_recibido * parte) if monto_recibido > 0 else pactado   # lo que realmente entró
+                                                    plan_prev = max(int(to_float(df_full_cli.loc[idx_row, "Meses_Contratados"])), 1)
+                                                    plan_nuevo = m_l if meses_ren > 0 else plan_prev      # solo cambia el plan si tú fijaste los meses
+                                                    df_full_cli.at[idx_row, "Meses_Contratados"] = str(plan_nuevo)
                                                     df_full_cli.at[idx_row, "Fecha_Corte"] = str(sumar_meses(f_vieja, m_l))
-                                                    df_full_cli.at[idx_row, "Monto"] = str(round(monto_ren, 2))
+                                                    df_full_cli.at[idx_row, "Monto"] = str(round(pactado / m_l * plan_nuevo, 2))   # precio del plan: así se sugiere igual la próxima vez
                                                     pagos_ren.append({
                                                         "Fecha": str(hoy_ve()), "Cliente": df_full_cli.loc[idx_row, "Cliente"],
                                                         "Plataforma": df_full_cli.loc[idx_row, "Plataforma"], "Correo": df_full_cli.loc[idx_row, "Correo"],
@@ -1373,23 +1404,18 @@ if menu == "📌 Panel Diario":
                                             elif "No Renovó" in opc:
                                                 i_borrar = []
                                                 n_rev_corte = 0
-                                                sacar_del_plan = []
                                                 for idx_row in checklines_seleccionados:
                                                     r_d = df_full_cli.loc[idx_row]
                                                     i_inv_nr = buscar_fila_inv(df_full_inv, r_d)
                                                     if i_inv_nr is not None:
-                                                        if liberar_al_cortar(df_full_inv, i_inv_nr, r_d) == "libre":
-                                                            sacar_del_plan.append(f"{r_d['Correo']} ({r_d['Plataforma']})")
-                                                        else:
-                                                            n_rev_corte += 1
+                                                        liberar_al_cortar(df_full_inv, i_inv_nr, r_d)
+                                                        n_rev_corte += 1
                                                     i_borrar.append(idx_row)
                                                 guardar_tabla("clientes", df_full_cli.drop(i_borrar), COLUMNAS_CLI)
                                                 guardar_tabla("inventario", df_full_inv, COLUMNAS_INV)
                                                 msg_corte = f"✂️ Cortaste {len(i_borrar)} servicio(s)."
                                                 if n_rev_corte:
-                                                    msg_corte += " Revisa arriba '🔑 Pantallas por limpiar' para cambiar el PIN."
-                                                if sacar_del_plan:
-                                                    msg_corte += " 👋 Sácalo del plan/equipo (no hay que cambiar claves): " + ", ".join(sacar_del_plan) + "."
+                                                    msg_corte += " Revisa arriba '🔑 Pantallas por limpiar': allí está lo que debes hacer (cambiar el PIN, o sacar al cliente del plan de Spotify)."
                                                 st.session_state.aviso_corte = msg_corte
                                                 st.rerun()
         _bloque_cobros()

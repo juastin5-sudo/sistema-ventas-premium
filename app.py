@@ -2921,9 +2921,17 @@ elif menu == "🛠️ Soportes":
                         st.error("Este servicio no tiene una fecha de corte válida. Corrígela en Base de Datos.")
                     else:
                         st.markdown(f"**Fecha de corte actual:** {fc_rep.strftime('%d/%m/%Y')}")
-                        dias_perd = st.number_input("📅 Días perdidos a agregar (1 a 31)", min_value=1, max_value=31, value=1, step=1, key=f"rep_dias_{idx_rep}")
+                        desde_rep = st.date_input("📅 ¿Desde qué día dejaste de contestar?", value=hoy_ve(), max_value=hoy_ve(), key=f"rep_desde_{idx_rep}")
+                        dias_auto = max((hoy_ve() - desde_rep).days, 1)
+                        manual_dias = st.checkbox("Ajustar los días a mano", value=False, key=f"rep_manual_{idx_rep}")
+                        if manual_dias:
+                            dias_perd = st.number_input("Días a agregar (1 a 31)", min_value=1, max_value=31, value=min(dias_auto, 31), step=1, key=f"rep_dias_{idx_rep}")
+                        else:
+                            dias_perd = dias_auto
+                        if dias_perd > 31:
+                            st.warning(f"⚠️ Son {dias_perd} días, más de lo normal. Revisa la fecha o ajústalos a mano.")
                         todos_serv = st.checkbox("Aplicar a todos los servicios de este cliente", value=False, key=f"rep_todos_{idx_rep}")
-                        st.markdown(f"**Nueva fecha de corte:** {(fc_rep + timedelta(days=int(dias_perd))).strftime('%d/%m/%Y')}")
+                        st.info(f"Sin respuesta desde **{desde_rep.strftime('%d/%m/%Y')}** → **{int(dias_perd)} día(s)** → nueva fecha de corte: **{(fc_rep + timedelta(days=int(dias_perd))).strftime('%d/%m/%Y')}**")
                         if st.button("➕ Agregar días y generar mensaje", type="primary", key=f"btn_rep_dias_{idx_rep}"):
                             for i_d in (df_f_rep.index.tolist() if todos_serv else [idx_rep]):
                                 try: f_v = pd.to_datetime(df_cli_rep.at[i_d, "Fecha_Corte"]).date()

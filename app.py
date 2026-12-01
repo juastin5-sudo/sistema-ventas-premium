@@ -568,6 +568,9 @@ def es_spotify_con_correo_cliente(fila_cli):
 
 def liberar_al_cortar(df_inv, i_inv, fila_cli):
     # En Spotify/Canva el cupo queda "por limpiar" con el correo del cliente a la vista, hasta que lo saques del plan.
+    # Se guarda también la clave del cliente (en el campo PIN, que en Spotify no se usa) para poder entrar a su cuenta y salirlo del plan.
+    if es_spotify_con_correo_cliente(fila_cli):
+        df_inv.at[i_inv, "PIN"] = str(fila_cli.get("Clave_Spotify", "") or "").strip() or "N/A"
     df_inv.at[i_inv, "Estado"] = "🔴 En Revisión"
     return "revision"
 
@@ -1148,16 +1151,36 @@ if menu == "📌 Panel Diario":
                         st.markdown(f"**📦 {row_r['Plataforma']}** · `{row_r['Correo']}` · {conteo_cta[cta_act]} pantalla(s) de esta cuenta")
                         cta_prev = cta_act
                     es_spot_r = row_r["Plataforma"] in PLAT_CORREO_CLIENTE
-                    cr0, cr1, cr2, cr3, cr4 = st.columns([2, 3, 2, 2, 2])
                     if es_spot_r and "@" in str(row_r["Perfil_Pantalla"]):
-                        cr0.markdown(f"**{row_r['Plataforma']}**  \n🎵 Sacar a:  \n`{row_r['Perfil_Pantalla']}`")
-                    else:
-                        cr0.markdown(f"**{row_r['Plataforma']}**  \n{row_r['Perfil_Pantalla']}")
+                        st.markdown(f"🎵 **{row_r['Plataforma']}: sacar del plan a** `{row_r['Perfil_Pantalla']}`")
+                        ca, cb = st.columns(2)
+                        ca.caption("👤 Opción 1: entra a la cuenta del cliente y sal del plan familiar")
+                        ca.code(str(row_r["Perfil_Pantalla"]), language="markdown")
+                        clave_cli_r = str(row_r["PIN"]).strip()
+                        if clave_cli_r and clave_cli_r.upper() != "N/A":
+                            ca.code(clave_cli_r, language="markdown")
+                        else:
+                            ca.caption("(no quedó guardada la clave de este cliente)")
+                        cb.caption("🏠 Opción 2: entra a la cuenta matriz y quítalo del plan")
+                        cb.code(str(row_r["Correo"]), language="markdown")
+                        cb.code(str(row_r["Clave"]), language="markdown")
+                        cn1, cn2 = st.columns([3, 2])
+                        nombre_cupo = cn1.text_input("Nombre del cupo libre", value="Cupo libre" if "@" in str(row_r["Perfil_Pantalla"]) else str(row_r["Perfil_Pantalla"]), key=f"rn_{idx_r}", label_visibility="collapsed", placeholder="Nombre del cupo")
+                        if cn2.button("✅ Ya lo saqué", key=f"rbs_{idx_r}", type="primary", use_container_width=True, help="Lo sacaste del plan: el cupo vuelve a quedar Disponible."):
+                            df_inv_res.at[idx_r, "Estado"] = "Disponible"
+                            df_inv_res.at[idx_r, "Perfil_Pantalla"] = nombre_cupo.strip() or "Cupo libre"
+                            df_inv_res.at[idx_r, "PIN"] = "N/A"
+                            guardar_tabla("inventario", df_inv_res, COLUMNAS_INV)
+                            st.rerun()
+                        st.markdown("---")
+                        continue
+                    cr0, cr1, cr2, cr3, cr4 = st.columns([2, 3, 2, 2, 2])
+                    cr0.markdown(f"**{row_r['Plataforma']}**  \n{row_r['Perfil_Pantalla']}")
                     cr1.code(row_r["Correo"], language="markdown")
                     cr2.code(row_r["Clave"], language="markdown")
                     if es_spot_r:
                         nombre_cupo = cr3.text_input("Nombre del cupo libre", value="Cupo libre" if "@" in str(row_r["Perfil_Pantalla"]) else str(row_r["Perfil_Pantalla"]), key=f"rn_{idx_r}", label_visibility="collapsed", placeholder="Nombre del cupo")
-                        if cr4.button("✅ Ya lo saqué", key=f"rbs_{idx_r}", type="primary", use_container_width=True, help="Lo sacaste del plan: el cupo vuelve a quedar Disponible."):
+                        if cr4.button("✅ Reactivar", key=f"rbs2_{idx_r}", type="primary", use_container_width=True):
                             df_inv_res.at[idx_r, "Estado"] = "Disponible"
                             df_inv_res.at[idx_r, "Perfil_Pantalla"] = nombre_cupo.strip() or "Cupo libre"
                             guardar_tabla("inventario", df_inv_res, COLUMNAS_INV)

@@ -460,6 +460,19 @@ def link_wa_html(telefono, mensaje, etiqueta="💬 Enviar aviso"):
     if not url: return "<span style='color:gray; font-size:12px;'>⚠️ Sin teléfono</span>"
     return f"<a href='{url}' target='_blank' style='background-color:#25D366;color:white;padding:4px 8px;border-radius:6px;text-decoration:none;font-weight:600;font-size:13px;'>{etiqueta}</a>"
 
+def mostrar_envios(clave_estado, etiqueta_btn, key_limpiar, texto_boton):
+    """Lista de clientes a avisar. Con teléfono: botón de WhatsApp. Sin teléfono: el mensaje listo para copiar.
+    La lista se queda en pantalla hasta que pulses el botón de limpiar (no desaparece al tocar otra cosa)."""
+    envios = st.session_state.get(clave_estado) or []
+    for n_e, e in enumerate(envios):
+        if enlace_whatsapp(e["telefono"], e["msg"]):
+            st.markdown(f"• {e['cliente']} " + link_wa_html(e["telefono"], e["msg"], etiqueta_btn), unsafe_allow_html=True)
+        else:
+            with st.expander(f"• {e['cliente']} ⚠️ sin teléfono: copiar mensaje"):
+                st.code(e["msg"], language="markdown")
+    if envios:
+        st.button(texto_boton, key=key_limpiar, on_click=lambda: st.session_state.pop(clave_estado, None))
+
 def tarjeta():
     try:
         return st.container(border=True)
@@ -2656,9 +2669,7 @@ elif menu == "🛠️ Soportes":
                                            help="Si la desmarcas, la cuenta queda 'En Revisión' como antes. Si la reactivas algún día, la registras de nuevo.")
                     if st.button("🧊 Pausar a todos (Congelar)", type="primary", use_container_width=True):
                         msg_freeze = f"¡Hola! Tenemos una falla temporal con tu cuenta de {p_cai}. Ya lo estamos solucionando. Tus días de servicio están pausados para que no pierdas dinero 🙏"
-                        enlaces_html = []
-                        for _, row in afectados.iterrows():
-                            enlaces_html.append(f"• {row['Cliente']} " + link_wa_html(row['Telefono'], msg_freeze, "💬 Enviar aviso"))
+                        enlaces_html = [{"cliente": row["Cliente"], "telefono": row["Telefono"], "msg": msg_freeze} for _, row in afectados.iterrows()]
                             
                         df_cli_m.loc[afectados.index, "Estado_Servicio"] = "Congelado"
                         df_cli_m.loc[afectados.index, "Fecha_Congelamiento"] = str(hoy_ve())
@@ -2671,13 +2682,12 @@ elif menu == "🛠️ Soportes":
                         guardar_tabla("clientes", df_cli_m, COLUMNAS_CLI)
                         guardar_tabla("inventario", df_inv_m, COLUMNAS_INV)
                         
-                        st.session_state.m_hospital_freeze = "<br>".join(enlaces_html)
+                        st.session_state.m_hospital_freeze = enlaces_html
                         st.rerun()
 
-                if "m_hospital_freeze" in st.session_state:
+                if st.session_state.get("m_hospital_freeze"):
                     st.success("✅ Clientes congelados. Avisa a los afectados:")
-                    st.markdown(st.session_state.pop("m_hospital_freeze"), unsafe_allow_html=True)
-                    st.button("Limpiar avisos", key="limpiar_avisos")
+                    mostrar_envios("m_hospital_freeze", "💬 Enviar aviso", "limpiar_avisos", "Limpiar avisos")
                     
         with c2:
             st.markdown("### 2. 📋 Sala de Espera (Dar de Alta)")
@@ -2790,20 +2800,19 @@ elif menu == "🛠️ Soportes":
                             cuerpo = plantilla_dat.replace("[plataforma]", cli_r["Plataforma"]).replace("[correo]", inv_n["Correo"]).replace("[clave]", inv_n["Clave"]).replace("[perfil]", inv_n["Perfil_Pantalla"]).replace("[pin]", inv_n["PIN"]).replace("[fecha_corte]", nueva_fc.strftime('%d/%m/%Y'))
                             
                             msg_react = f"¡Hola {cli_r['Cliente']}! Tu servicio ya está reactivado y te sumamos {d_extra} día(s) por el inconveniente 🙌\n\n{cuerpo}"
-                            mensajes_react.append(f"• {cli_r['Cliente']} " + link_wa_html(cli_r['Telefono'], msg_react, "💬 Enviar accesos"))
+                            mensajes_react.append({"cliente": cli_r["Cliente"], "telefono": cli_r["Telefono"], "msg": msg_react})
                             
                     if hubo_cambios:
                         guardar_tabla("clientes", df_cli_m, COLUMNAS_CLI)
                         guardar_tabla("inventario", df_inv_m, COLUMNAS_INV)
-                        st.session_state.m_hospital_react = "<br>".join(mensajes_react)
+                        st.session_state.m_hospital_react = mensajes_react
                         st.rerun()
                     else:
                         st.info("No seleccionaste ninguna pantalla nueva.")
                         
-                if "m_hospital_react" in st.session_state:
+                if st.session_state.get("m_hospital_react"):
                     st.success("✅ Clientes reactivados y pantallas mudadas con éxito. Envíales sus accesos nuevos:")
-                    st.markdown(st.session_state.pop("m_hospital_react"), unsafe_allow_html=True)
-                    st.button("Limpiar lista", key="limpiar_react")
+                    mostrar_envios("m_hospital_react", "💬 Enviar accesos", "limpiar_react", "Limpiar lista")
 
     elif opcion_soporte == "🔄 Cambio Rápido Individual":
         df_cli, df_inv = leer_tabla("clientes", COLUMNAS_CLI), leer_tabla("inventario", COLUMNAS_INV)

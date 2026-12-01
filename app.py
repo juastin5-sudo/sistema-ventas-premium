@@ -2910,11 +2910,59 @@ elif menu == "🛠️ Soportes":
             serv_rep = st.selectbox("2. Servicio:", [""] + [f"{r['Plataforma']} | 📧 {r['Correo']} | Perfil: {r['Perfil_Pantalla']} (ID:{idx})" for idx, r in df_f_rep.iterrows()])
             if serv_rep:
                 idx_rep = int(serv_rep.split("(ID:")[1].replace(")", "")); d_rep = df_cli_rep.loc[idx_rep]
-                tipo_rep = st.selectbox("3. Falla:", ["---", "📩 Perdió datos (reenviar)", "🔢 PIN no coincide", "💳 La cuenta matriz sale sin pago"])
+                tipo_rep = st.selectbox("3. Falla:", ["---", "⏳ Caída / tardé en responder (agregar días)", "📩 Perdió datos (reenviar)", "🔢 PIN no coincide", "🔑 El correo o la clave no funcionan", "💳 La cuenta matriz sale sin pago", "📺 La pantalla falla o no abre"])
                 
                 m_inv_rep = df_inv_rep[(df_inv_rep["Plataforma"] == d_rep["Plataforma"]) & (df_inv_rep["Correo"] == d_rep["Correo"]) & (df_inv_rep["Perfil_Pantalla"] == d_rep["Perfil_Pantalla"])]
                 
-                if tipo_rep == "📩 Perdió datos (reenviar)":
+                if tipo_rep == "⏳ Caída / tardé en responder (agregar días)":
+                    try: fc_rep = pd.to_datetime(d_rep["Fecha_Corte"]).date()
+                    except Exception: fc_rep = None
+                    if fc_rep is None:
+                        st.error("Este servicio no tiene una fecha de corte válida. Corrígela en Base de Datos.")
+                    else:
+                        st.markdown(f"**Fecha de corte actual:** {fc_rep.strftime('%d/%m/%Y')}")
+                        dias_perd = st.number_input("📅 Días perdidos a agregar (1 a 31)", min_value=1, max_value=31, value=1, step=1, key=f"rep_dias_{idx_rep}")
+                        todos_serv = st.checkbox("Aplicar a todos los servicios de este cliente", value=False, key=f"rep_todos_{idx_rep}")
+                        st.markdown(f"**Nueva fecha de corte:** {(fc_rep + timedelta(days=int(dias_perd))).strftime('%d/%m/%Y')}")
+                        if st.button("➕ Agregar días y generar mensaje", type="primary", key=f"btn_rep_dias_{idx_rep}"):
+                            for i_d in (df_f_rep.index.tolist() if todos_serv else [idx_rep]):
+                                try: f_v = pd.to_datetime(df_cli_rep.at[i_d, "Fecha_Corte"]).date()
+                                except Exception: continue
+                                df_cli_rep.at[i_d, "Fecha_Corte"] = str(f_v + timedelta(days=int(dias_perd)))
+                            guardar_tabla("clientes", df_cli_rep, COLUMNAS_CLI)
+                            nueva_fc = (fc_rep + timedelta(days=int(dias_perd))).strftime('%d/%m/%Y')
+                            cuenta_serv = "tus servicios" if todos_serv else f"tu servicio de {d_rep['Plataforma']}"
+                            st.session_state.m_rep_dias = {"msg": f"¡Hola! Disculpa la demora y el inconveniente 🙏 Te agregué {int(dias_perd)} día(s) a {cuenta_serv} por el tiempo perdido. Tu nueva fecha de corte es el {nueva_fc}.", "tel": telefono_de(df_f_rep)}
+                            st.rerun()
+                    if st.session_state.get("m_rep_dias"):
+                        st.success("¡Listo! Días agregados. Mensaje para el cliente:")
+                        _m = st.session_state.m_rep_dias
+                        if enlace_whatsapp(_m["tel"], _m["msg"]):
+                            st.markdown(link_wa_html(_m["tel"], _m["msg"], "💬 Enviar por WhatsApp"), unsafe_allow_html=True)
+                        st.code(_m["msg"], language="markdown")
+                        st.button("Limpiar mensaje", key="limpiar_rep_dias", on_click=lambda: st.session_state.pop("m_rep_dias", None))
+                elif tipo_rep == "📺 La pantalla falla o no abre":
+                    st.info("Para este caso usa **🔄 Cambio Rápido Individual**: le asigna una pantalla nueva y deja la vieja en revisión. Si le pasa a varios clientes de la misma cuenta, usa **🏥 Hospital de Cuentas**.")
+                elif tipo_rep == "🔑 El correo o la clave no funcionan":
+                    if m_inv_rep.empty:
+                        st.warning("No encontré esta pantalla en el inventario. Revísala en Base de Datos.")
+                    else:
+                        i_inv = m_inv_rep.index[0]; d_inv = df_inv_rep.loc[i_inv]
+                        st.markdown("**Datos guardados en tu sistema:**")
+                        st.code(str(d_inv["Correo"]), language="markdown"); st.code(str(d_inv["Clave"]), language="markdown")
+                        nueva_clave_rep = st.text_input("Clave correcta (cámbiala solo si cambió en la plataforma):", value=str(d_inv["Clave"]), key=f"rep_clave_{idx_rep}")
+                        st.caption("Si lo que cambió fue el correo de la cuenta, usa **🔑 Actualizar Credenciales Matrices**.")
+                        if st.button("💾 Guardar clave y generar mensaje", type="primary", key=f"btn_rep_clave_{idx_rep}"):
+                            if nueva_clave_rep.strip() == "":
+                                st.error("⚠️ La clave no puede estar vacía.")
+                            else:
+                                if nueva_clave_rep.strip() != str(d_inv["Clave"]):
+                                    mask_cl = (df_inv_rep["Plataforma"] == d_inv["Plataforma"]) & (df_inv_rep["Correo"] == d_inv["Correo"])
+                                    df_inv_rep.loc[mask_cl, "Clave"] = nueva_clave_rep.strip()
+                                    guardar_tabla("inventario", df_inv_rep, COLUMNAS_INV)
+                                st.success("Datos al día. Mensaje listo:")
+                                st.code(armar_mensaje_datos(d_inv["Plataforma"], d_inv["Correo"], nueva_clave_rep.strip(), d_inv["Perfil_Pantalla"], d_inv["PIN"], d_rep["Fecha_Corte"]), language="markdown")
+                elif tipo_rep == "📩 Perdió datos (reenviar)":
                     partes_dat, fechas_dat = [], []
                     for i_dat in (df_f_rep.index.tolist() if st.checkbox("Reenviar todos sus servicios", value=True) else [idx_rep]):
                         acc = datos_acceso_servicio(df_inv_rep, df_cli_rep.loc[i_dat])

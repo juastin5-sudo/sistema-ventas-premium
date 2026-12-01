@@ -1033,6 +1033,27 @@ def datos_acceso_servicio(df_inv, fila_cli):
     d = df_inv.loc[i]
     return d["Plataforma"], d["Correo"], d["Clave"], d["Perfil_Pantalla"], d["PIN"]
 
+def mensaje_accesos_cliente(cli, df_srv, df_cli_all, df_inv):
+    """Mensaje con los accesos de todos los servicios de un cliente (el mismo de 'Perdió datos'). Vacío si no hay datos."""
+    partes, fechas = [], []
+    for _, r in df_srv.iterrows():
+        acc = datos_acceso_servicio(df_inv, r)
+        if acc is None:
+            continue
+        try:
+            f_txt = pd.to_datetime(r["Fecha_Corte"]).strftime('%d/%m/%Y')
+        except Exception:
+            f_txt = str(r["Fecha_Corte"])
+        fechas.append(f_txt)
+        partes.append(cargar_plantilla("venta").replace("[plataforma]", str(acc[0])).replace("[correo]", str(acc[1])).replace("[clave]", str(acc[2])).replace("[perfil]", str(acc[3])).replace("[pin]", str(acc[4])).replace("[fecha_corte]", f_txt).strip())
+    if not partes:
+        return ""
+    if len(partes) > 1 and len(set(fechas)) == 1:
+        partes = ["\n".join(ln for ln in p.split("\n") if fechas[0] not in ln).strip() for p in partes]
+        partes.append(f"*Vence el*: {fechas[0]} (todos tus servicios)")
+    cod = mensaje_acceso_codigos(cli, df_cli_all)
+    return "¡Hola! Aquí tienes tus datos de acceso 🙌\n\n" + "\n\n".join(partes) + ("\n\n" + cod if cod else "")
+
 inicializar_archivos()
 
 # ==============================================================================
@@ -2637,7 +2658,7 @@ elif menu == "🛠️ Soportes":
     
     opcion_soporte = st.radio(
         "Selecciona la herramienta a utilizar:", 
-        ["🏥 Hospital de Cuentas (Caídas)", "🔄 Cambio Rápido Individual", "🔑 Actualizar Credenciales Matrices", "🩺 Atender Reporte"],
+        ["🏥 Hospital de Cuentas (Caídas)", "📨 Enviar accesos a varios", "🔄 Cambio Rápido Individual", "🔑 Actualizar Credenciales Matrices", "🩺 Atender Reporte"],
         horizontal=True,
         label_visibility="collapsed",
         key="sop_radio"
@@ -2813,6 +2834,29 @@ elif menu == "🛠️ Soportes":
                 if st.session_state.get("m_hospital_react"):
                     st.success("✅ Clientes reactivados y pantallas mudadas con éxito. Envíales sus accesos nuevos:")
                     mostrar_envios("m_hospital_react", "💬 Enviar accesos", "limpiar_react", "Limpiar lista")
+
+    elif opcion_soporte == "📨 Enviar accesos a varios":
+        st.info("Elige a los clientes (escribe para buscar) y te armo el mensaje con TODOS sus accesos actuales. Con teléfono: botón de WhatsApp. Sin teléfono: el mensaje para copiar. Útil si perdiste la lista después de reubicar clientes.")
+        df_cli_env, df_inv_env = leer_tabla("clientes", COLUMNAS_CLI), leer_tabla("inventario", COLUMNAS_INV)
+        df_act_env = df_cli_env[df_cli_env["Estado_Servicio"] == "Activo"]
+        nombres_env = sorted(df_act_env["Cliente"].unique(), key=lambda x: str(x).lower())
+        sel_env = st.multiselect("Clientes:", nombres_env, key="envio_multi")
+        if sel_env:
+            st.button("Limpiar selección", key="limpiar_envio_multi", on_click=lambda: st.session_state.update(envio_multi=[]))
+        for cli_e in sel_env:
+            g_env = df_act_env[df_act_env["Cliente"] == cli_e]
+            msg_e = mensaje_accesos_cliente(cli_e, g_env, df_cli_env, df_inv_env)
+            tel_e = telefono_de(g_env)
+            if not msg_e:
+                st.markdown(f"• **{cli_e}** ⚠️ no encontré los datos de sus pantallas en el inventario.")
+                continue
+            if enlace_whatsapp(tel_e, msg_e):
+                st.markdown(f"• **{cli_e}** " + link_wa_html(tel_e, msg_e, "💬 Enviar accesos"), unsafe_allow_html=True)
+                with st.expander(f"📋 Ver mensaje de {cli_e}"):
+                    st.code(msg_e, language="markdown")
+            else:
+                with st.expander(f"• {cli_e} ⚠️ sin teléfono: copiar mensaje"):
+                    st.code(msg_e, language="markdown")
 
     elif opcion_soporte == "🔄 Cambio Rápido Individual":
         df_cli, df_inv = leer_tabla("clientes", COLUMNAS_CLI), leer_tabla("inventario", COLUMNAS_INV)
